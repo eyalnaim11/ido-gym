@@ -1,0 +1,78 @@
+{
+ "06_Jumping_Jacks": {
+  "t0": 5.5,
+  "t1": 8.2,
+  "reps": 8,
+  "dur": 13.7,
+  "range": 0.893
+ },
+ "12_Weighted_Forward_Lunge": {
+  "t0": 22.3,
+  "t1": 28.1,
+  "reps": 14,
+  "dur": 54.5,
+  "range": 0.392
+ },
+ "14_Calf_Raise": {
+  "t0": 22.0,
+  "t1": 27.7
+ },
+ "15_Barbell_Upright_Row": {
+  "t0": 30.6,
+  "t1": 36.7,
+  "reps": 3,
+  "dur": 42.6,
+  "range": 1.034
+ },
+ "16_Barbell_Curl": {
+  "t0": 20.1,
+  "t1": 26.4,
+  "reps": 7,
+  "dur": 46.1,
+  "range": 1.086
+ },
+ "17_Dumbbell_Curl_Rotation": {
+  "t0": 17.4,
+  "t1": 24.5,
+  "reps": 10,
+  "dur": 47.9,
+  "range": 1.027
+ },
+ "18_Dumbbell_Lateral_Raise": {
+  "t0": 18.8,
+  "t1": 25.0,
+  "reps": 10,
+  "dur": 43.1,
+  "range": 1.128
+ },
+ "19_Seated_Row": {
+  "t0": 21.3,
+  "t1": 27.4,
+  "reps": 9,
+  "dur": 45.9,
+  "range": 0.43
+ },
+ "20_Pec_Deck": {
+  "t0": 24.9,
+  "t1": 32.3,
+  "reps": 10,
+  "dur": 54.4,
+  "range": 0.961
+ },
+ "21_Bench_Press": {
+  "t0": 20.6,
+  "t1": 29.0,
+  "reps": 10,
+  "dur": 46.5,
+  "range": 0.27
+ },
+ "22_Biceps_Pose": {
+  "t0": 3.9,
+  "t1": 7.9,
+  "dur": 11.8
+ },
+ "13_Dumbbell_Squat": {
+  "t0": 26.0,
+  "t1": 32.75
+ }
+}

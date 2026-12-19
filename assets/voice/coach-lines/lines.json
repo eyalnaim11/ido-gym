@@ -1,0 +1,37 @@
+{
+  "voice": "Erez AZzja2JCoYeMe9vDQBll · eleven_v4",
+  "lines": {
+    "one_more_rep": {
+      "file": "01-one-more-rep.mp3",
+      "text": "יאללה עידו! עוד חזרה אחת! אתה יכול!"
+    },
+    "perfect_rep": {
+      "file": "02-perfect-rep.mp3",
+      "text": "יפה מאוד עידו! חזרה מושלמת!"
+    },
+    "slower": {
+      "file": "03-slower.mp3",
+      "text": "לאט יותר. תשמור על הקצב."
+    },
+    "dont_give_up": {
+      "file": "04-dont-give-up.mp3",
+      "text": "עוד קצת! אל תוותר!"
+    },
+    "set_done": {
+      "file": "05-set-done.mp3",
+      "text": "סיימת סט! קח הפסקה קטנה."
+    },
+    "muscles_grew": {
+      "file": "06-muscles-grew.mp3",
+      "text": "וואו עידו! השרירים שלך גדלו!"
+    },
+    "workout_done": {
+      "file": "07-workout-done.mp3",
+      "text": "כל הכבוד עידו! סיימת את האימון של היום!"
+    },
+    "welcome": {
+      "file": "08-welcome.mp3",
+      "text": "היי עידו! ברוך הבא לחדר הכושר שלך. בוא נתחיל להתאמן!"
+    }
+  }
+}
