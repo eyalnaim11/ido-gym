@@ -15,6 +15,8 @@ canvas#game { display: block; width: 100vw; height: 100vh; }
 .bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.12); margin-top: 18px; overflow: hidden; }
 .bar i { display: block; height: 100%; width: 40%; background: var(--accent); animation: load 1.2s ease-in-out infinite; }
 @keyframes load { 0% { transform: translateX(160%); } 100% { transform: translateX(-260%); } }
+.bar.det i { animation: none; width: 0; transition: width .3s; margin-right: 0; margin-left: auto; }
+#loading-msg { font-variant-numeric: tabular-nums; }
 .keys { display: flex; flex-wrap: wrap; gap: 10px 18px; justify-content: center; margin: 18px 0 26px; color: var(--muted); font-size: 16px; }
 .keys b { color: var(--ink); background: rgba(255,255,255,.1); border: 1px solid var(--panel-line); padding: 3px 9px; border-radius: 7px; margin-left: 6px; font-weight: 600; }
 .go { display: inline-block; font-size: 22px; font-weight: 800; color: #1b1407; background: var(--accent); padding: 14px 34px; border-radius: 14px; cursor: pointer; }
@@ -39,9 +41,11 @@ canvas#game { display: block; width: 100vw; height: 100vh; }
 .gauge .z0 { top: 0; } .gauge .z1 { bottom: 0; }
 .gauge .knob { position: absolute; left: 50%; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%;
   background: var(--ink); box-shadow: 0 0 0 4px rgba(255,181,46,.6), 0 4px 14px rgba(0,0,0,.4); }
-.gauge .arrow { position: absolute; left: 50%; width: 0; height: 0; margin-left: -12px; border: 12px solid transparent; transition: top .2s; }
-.gauge .arrow.up { border-bottom: 16px solid var(--accent); margin-top: -40px; animation: bobU .8s ease-in-out infinite; }
-.gauge .arrow.down { border-top: 16px solid var(--accent); margin-top: 16px; animation: bobD .8s ease-in-out infinite; }
+/* the arrow rides next to the knob and points the way to move (it sat past the end of the track, on top of the hint / help text) */
+.gauge .arrow { position: absolute; left: calc(50% + 30px); width: 0; height: 0; margin-left: -12px; border: 12px solid transparent; }
+.gauge .arrow.up { border-bottom: 16px solid var(--accent); margin-top: -20px; animation: bobU .8s ease-in-out infinite; }
+.gauge .arrow.down { border-top: 16px solid var(--accent); margin-top: -8px; animation: bobD .8s ease-in-out infinite; }
+.ex-help .nb { white-space: nowrap; }
 @keyframes bobU { 50% { transform: translateY(-6px); } } @keyframes bobD { 50% { transform: translateY(6px); } }
 .cardio .speed { font-size: 34px; font-weight: 800; margin: 10px 0; }
 .sbar { position: relative; height: 16px; border-radius: 8px; background: rgba(255,255,255,.1); }
@@ -56,7 +60,7 @@ canvas#game { display: block; width: 100vw; height: 100vh; }
 .mbar i { display: block; height: 100%; background: var(--accent); transition: width .6s; }
 .mrow.hi span { color: var(--ink); font-weight: 600; } .mrow.hi i { background: var(--good); }
 .subtitle { position: absolute; bottom: 9%; left: 50%; transform: translateX(-50%); font-size: 22px; font-weight: 600; padding: 8px 18px; border-radius: 12px;
-  background: rgba(0,0,0,.45); opacity: 0; transition: opacity .2s; white-space: nowrap; }
+  background: rgba(0,0,0,.45); opacity: 0; transition: opacity .2s; max-width: 80vw; text-align: center; }
 .subtitle.on { opacity: 1; }
 .toast { position: absolute; top: 16%; left: 50%; transform: translateX(-50%) scale(.9); font-size: 40px; font-weight: 800; opacity: 0; transition: .2s; text-shadow: 0 3px 16px rgba(0,0,0,.55); }
 .toast.on { opacity: 1; transform: translateX(-50%) scale(1); }
@@ -82,6 +86,19 @@ canvas#game { display: block; width: 100vw; height: 100vh; }
 .pitem i { width: 14px; height: 14px; border-radius: 4px; border: 2px solid rgba(255,255,255,.35); flex: none; }
 .pitem.done { color: var(--ink); text-decoration: line-through; text-decoration-color: rgba(255,255,255,.4); }
 .pitem.done i { background: var(--good); border-color: var(--good); }
+.pitem.next { color: var(--accent); font-weight: 600; } .pitem.next i { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(255,181,46,.25); }
+
+/* the tutorial card (top centre) */
+.tut { position: absolute; top: 18px; left: 50%; transform: translateX(-50%) translateY(-12px); opacity: 0; transition: .25s; min-width: 420px; max-width: 46vw;
+  background: var(--panel); border: 1px solid rgba(255,181,46,.45); border-radius: 16px; padding: 12px 22px 10px; text-align: center; backdrop-filter: blur(8px); }
+.tut.on { opacity: 1; transform: translateX(-50%); }
+.tut-n { color: var(--accent); font-weight: 800; font-size: 14px; letter-spacing: .3px; }
+.tut-text { font-size: 24px; font-weight: 800; margin-top: 4px; }
+.tut-text b, .tut-keys b, .tut-skip b { background: var(--accent); color: #1b1407; border-radius: 7px; padding: 1px 9px; font-weight: 800; }
+.tut-keys { color: var(--muted); font-size: 15px; margin-top: 6px; } .tut-keys:empty { display: none; }
+.tut-keys .nb { white-space: nowrap; }
+.tut-skip { color: var(--muted); font-size: 12px; margin-top: 8px; opacity: .8; } .tut-skip b { background: rgba(255,255,255,.14); color: var(--ink); padding: 0 6px; }
+.tut.done .tut-skip { display: none; }
 
 .shop-card { width: 620px; max-height: 86vh; display: flex; flex-direction: column; text-align: right; }
 .shop-head { display: flex; justify-content: space-between; align-items: baseline; }

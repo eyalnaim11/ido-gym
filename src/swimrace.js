@@ -116,7 +116,7 @@ export function createSwimRace({ player, scene, house, hud, coach, race, camera,
     const mid = player.ch.feet.clone().add(rival.root.position).multiplyScalar(0.5); mid.y = w.surface;
     const fwd = alongZ ? new THREE.Vector3(0, 0, inw) : new THREE.Vector3(inw, 0, 0);
     rig?.setShot({ pos: mid.clone().addScaledVector(fwd, 3.4).setY(w.surface + 1.7), look: mid.clone().setY(w.surface + 0.2) });
-    hud.toast(`מרוץ שחייה נגד ${rival.name}!`, 'big');
+    hud.toast(`מרוץ שחייה נגד ${rival.name}!`, 'big'); coach?.say('start_swim');
   }
   function dedupe(pts) {
     const out = [];
@@ -128,7 +128,7 @@ export function createSwimRace({ player, scene, house, hud, coach, race, camera,
   function finish(won) {
     race?.finish?.(won, rival.name);
     hud.toast(won ? `ניצחת את ${rival.name} בשחייה!` : `${rival.name} ניצח · עוד פעם?`, won ? 'big' : 'good');
-    coach?.say(won ? 'workout_done' : 'dont_give_up');
+    coach?.say(won ? 'win' : 'lose');
     hud.cardio(false);
     after = rival; after.doneT = 0; rival = null; rc = null;          // he swims on to the wall if he is behind, then rests there
   }

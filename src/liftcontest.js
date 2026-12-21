@@ -118,7 +118,7 @@ export function withLiftContest(ex, station, { player, scene, phys, hud, coach, 
       kid.mode = 'bench'; kidBench(kid, 0); kid.root.visible = true;
       hud.exercise(false); shot?.(wide());
     });
-    hud.toast(`תחרות לחיצת חזה נגד ${kid.name}!`, 'big');
+    hud.toast(`תחרות לחיצת חזה נגד ${kid.name}!`, 'big'); coach?.say('start_lift');
     setTimeout(() => cs && hud.toast(`${kid.name} מתחיל · ${ltr(cs.W)} ק"ג`, 'good'), 900);
   }
   function end(result) {
@@ -128,7 +128,7 @@ export function withLiftContest(ex, station, { player, scene, phys, hud, coach, 
       : result === 'tie' ? `תיקו! שניכם לא הרמתם ${ltr(cs.W)} ק"ג`
       : cs.ido?.stalled ? `${ltr(cs.W)} ק"ג כבד מדי בשבילך עכשיו · תתאמנו על החזה ותחזרו` : `${cs.kid.name} ניצח · עוד פעם?`;
     hud.toast(msg, result === 'win' ? 'big' : 'good');
-    coach?.say(result === 'win' ? 'workout_done' : 'dont_give_up');
+    coach?.say(result === 'win' ? 'win' : result === 'tie' ? 'tie' : 'lose');
     hud.cardio(false);
     // Ido always lifts last, so he is already on the bench and the kid beside it: after a short look, back to training
     setTimeout(() => { if (cs?.phase === 'done') { resetBar(); hud.exercise(true, def); shot?.(null); } }, 1800);

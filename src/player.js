@@ -5,7 +5,10 @@
 // the scale into the GLB - muscles.js radii and the exercise clips' hips heights are in model units.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { buildMuscles } from './muscles.js';
+import { buildMuscles as buildMusclesNew } from './muscles.js';
+import { buildMuscles as buildMusclesOld } from './muscles-old.js';
+// ?musc=old = the muscle shapes before 21 Dec (before/after boards)
+const buildMuscles = new URLSearchParams(location.search).get('musc') === 'old' ? buildMusclesOld : buildMusclesNew;
 import { setupOutfit } from './outfit.js';
 import { solveTwoBone, rotateWorld } from './cardio.js';
 import { applyGrip } from './exercise.js';
@@ -53,7 +56,8 @@ export async function createPlayer({ scene, phys, url = new URLSearchParams(loca
   });
 
   rigidHead(model);                        // before the muscles: they read the skin weights
-  const muscles = buildMuscles(model);
+  const mq = new URLSearchParams(location.search);       // tests: ?mscale=2.5&mspread=14 (look development), ?chest=new (the rebuilt chest)
+  const muscles = buildMuscles(model, { ...(mq.get('mscale') ? { scale: +mq.get('mscale') } : {}), ...(mq.get('mspread') ? { spreadDeg: +mq.get('mspread') } : {}), ...(mq.get('chest') ? { chest: mq.get('chest') } : {}) });
   const outfit = setupOutfit(model);
   const bones = {};
   model.traverse(o => { if (o.isBone) bones[o.name.replace('mixamorig', '')] = o; });

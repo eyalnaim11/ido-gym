@@ -342,7 +342,7 @@ export async function createPenalty({ player, scene, phys, slot, goal, drawGoal 
       place();
       aimRing.visible = true;
       hud.toast('בעטו לשער!', 'big');
-      setTimeout(() => hud.toast('R = פנדלים נגד ילד', 'good'), 1400);
+      hud.later('R = פנדלים נגד ילד', 'good', 1400);
       const help = '<b>עכבר</b> לכוון · להחזיק <b>רווח</b> או <b>לחצן</b> = כוח · לשחרר = בעיטה · <b>R</b> פנדלים נגד ילד · <b>E</b> לסיים';
       let held = false;
       // aiming and the power bar; true the moment he lets go (the run-up starts)
@@ -451,7 +451,7 @@ export async function createPenalty({ player, scene, phys, slot, goal, drawGoal 
         cs = { kid, kk: kidKick(kid), n: { ido: 0, kid: 0 }, score: { ido: 0, kid: 0 }, turn: 'ido', phase: 'idoAim', t: 0,
           skill: Math.min(0.7, 0.34 + 0.06 * w), guess: 0, keepT: null, touched: false, wood: false, kt: 0, recover: null };
         target.visible = false;
-        hud.toast(`פנדלים נגד ${kid.name}!`, 'big');
+        hud.toast(`פנדלים נגד ${kid.name}!`, 'big'); coach?.say('start_pen');
         later(`${LRI(5)} בעיטות לכל אחד · אתה ראשון`, 'good', 900);
         setTurn('ido');
       }
@@ -479,7 +479,7 @@ export async function createPenalty({ player, scene, phys, slot, goal, drawGoal 
         const name = cs.kid.name, sc = score();
         race?.finish?.(w === 'ido' ? 'win' : 'lose', name);
         hud.toast(w === 'ido' ? `ניצחת את ${name} בפנדלים! ${sc}` : `${name} ניצח בפנדלים · ${sc} · עוד פעם?`, w === 'ido' ? 'big' : 'good');
-        coach?.say(w === 'ido' ? 'workout_done' : 'dont_give_up');
+        coach?.say(w === 'ido' ? 'win' : 'lose');
       }
       function shotDone(shooter, goal) {
         cs.n[shooter]++; if (goal) cs.score[shooter]++; clearTimeout(toastT);
@@ -678,7 +678,7 @@ export function createCones({ player, scene, phys, slot, cones, area }) {
               const sec = Math.round((st.t + st.penalty) * 10) / 10, isBest = !best.cones || sec < best.cones;
               if (isBest) best.cones = sec;
               hud.toast(isBest ? `שיא חדש! ${'⁦' + sec + '⁩'} שניות` : `${'⁦' + sec + '⁩'} שניות`, 'big');
-              onRep?.('perfect'); coach?.say(isBest ? 'perfect_rep' : 'set_done'); onSet?.(st);
+              onRep?.('perfect'); coach?.say(isBest ? 'record' : 'set_done'); onSet?.(st);
               setTimeout(reset, 1800); st.running = false; st.next = cones.length + 1;
             }
           }

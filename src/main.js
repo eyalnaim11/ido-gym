@@ -15,7 +15,21 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 const params = new URLSearchParams(location.search);
 const T0 = performance.now();
 const quality = pickQuality();
-const status = msg => { const el = document.getElementById('loading-msg'); if (el) el.textContent = msg; };
+// the loading card: what is being built + a percentage that only goes up. Each step owns a slice of the bar; inside it,
+// the share of the files asked for since the step began (three's loading manager counts all loads, in waves).
+const PHASES = { 'טוען פיזיקה…': [0, 6], 'בונה את הבית…': [6, 72], 'טוען את עידו…': [72, 86], 'מכין את המכונות…': [86, 99] };
+let loadMsg = 'טוען…', loadPct = 0, phase = [0, 6], base = 0, lastDone = 0, lastTotal = 0;
+const showLoad = () => {
+  const el = document.getElementById('loading-msg'); if (el) el.textContent = loadMsg + '  ' + '\u2066' + loadPct + '%\u2069';
+  const bar = document.querySelector('#loading .bar'); if (bar) { bar.classList.add('det'); bar.querySelector('i').style.width = loadPct + '%'; }
+};
+const setPct = p => { p = Math.round(p); if (p > loadPct) { loadPct = Math.min(99, p); showLoad(); } };
+const status = msg => { loadMsg = msg; phase = PHASES[msg] || phase; base = lastDone; setPct(phase[0]); showLoad(); };
+THREE.DefaultLoadingManager.onProgress = (url, done, total) => {
+  lastDone = done; lastTotal = total;
+  const f = total > base ? (done - base) / (total - base) : 1;
+  setPct(phase[0] + (phase[1] - phase[0]) * Math.min(0.95, f));
+};
 
 const canvas = document.getElementById('game');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: params.has('test') });
@@ -117,7 +131,12 @@ if (overlay && !params.has('test')) {
   overlay.style.display = 'flex';
   overlay.addEventListener('click', () => {
     overlay.style.display = 'none'; input.requestLock();
-    if (!game.welcomed) { game.welcomed = true; setTimeout(() => game.coach?.say('welcome'), 600); }
+    if (!game.welcomed) {
+      game.welcomed = true;
+      const back = (game.save?.playSeconds || 0) > 60;
+      setTimeout(() => game.coach?.say(back ? 'welcome_back' : 'welcome'), 600);
+      if (!game.save?.tutorialDone) setTimeout(() => game.tutorial?.start(), 5200);   // after "welcome to your gym"
+    }
   });
 }
 canvas.addEventListener('click', () => { if (!game.exercise) input.requestLock(); });
@@ -208,5 +227,5 @@ function step(dt) {
 }
 game.step = step;
 game.buildMs = Math.round(performance.now() - T0);
-if (params.has('test')) { render(); window.__ready = true; }
+if (params.has('test')) { if (params.has('tut')) game.tutorial?.start(); render(); window.__ready = true; }
 else { requestAnimationFrame(frame); window.__ready = true; }

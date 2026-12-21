@@ -32,6 +32,180 @@
     "welcome": {
       "file": "08-welcome.mp3",
       "text": "היי עידו! ברוך הבא לחדר הכושר שלך. בוא נתחיל להתאמן!"
+    },
+    "tut_walk": {
+      "file": "tut_walk.mp3",
+      "text": "בוא נתחיל! תלך לפי השביל על הרצפה. הוא מוביל לספסל."
+    },
+    "tut_press_e": {
+      "file": "tut_press_e.mp3",
+      "text": "יופי! עכשיו תלחץ על E כדי להתחיל.",
+      "tts": "יופי! עכשיו תלחץ על אִי כדי להתחיל."
+    },
+    "tut_mouse": {
+      "file": "tut_mouse.mp3",
+      "text": "תזיז את העכבר למעלה ולמטה. ככה עושים חזרה. בוא נעשה שמונה!"
+    },
+    "tut_leave": {
+      "file": "tut_leave.mp3",
+      "text": "מעולה! תלחץ על E כדי לקום.",
+      "tts": "מעולה! תלחץ על אִי כדי לקום."
+    },
+    "tut_fridge": {
+      "file": "tut_fridge.mp3",
+      "text": "אחרי אימון צריך לאכול. בוא נלך למקרר במטבח."
+    },
+    "tut_eat": {
+      "file": "tut_eat.mp3",
+      "text": "תלחץ על E ותבחר משהו לאכול.",
+      "tts": "תלחץ על אִי ותבחר משהו לאכול."
+    },
+    "tut_shop": {
+      "file": "tut_shop.mp3",
+      "text": "על כל חזרה אתה מקבל מטבעות. תלחץ על B ותראה מה אפשר לקנות.",
+      "tts": "על כל חזרה אתה מקבל מטבעות. תלחץ על בִּי ותראה מה אפשר לקנות."
+    },
+    "tut_done": {
+      "file": "tut_done.mp3",
+      "text": "אלוף! עכשיו תעשה את האימון של היום. השביל יראה לך לאן ללכת."
+    },
+    "house_2": {
+      "file": "house_2.mp3",
+      "text": "וואו! יש לך עכשיו חדר כושר אמיתי! בוא נתאמן!"
+    },
+    "house_3": {
+      "file": "house_3.mp3",
+      "text": "קומה שנייה ובריכה בחצר! אפשר גם לשחות!"
+    },
+    "house_4": {
+      "file": "house_4.mp3",
+      "text": "אגף ספורט חדש ומגרש כדורגל! איזה בית!"
+    },
+    "house_5": {
+      "file": "house_5.mp3",
+      "text": "קומה שלישית! ויש מתח על הגג!"
+    },
+    "house_6": {
+      "file": "house_6.mp3",
+      "text": "זאת כבר אחוזה! עידו אתה אלוף!"
+    },
+    "trophy_1": {
+      "file": "trophy_1.mp3",
+      "text": "גביע ארד! יפה מאוד!"
+    },
+    "trophy_2": {
+      "file": "trophy_2.mp3",
+      "text": "גביע כסף! אתה משתפר!"
+    },
+    "trophy_3": {
+      "file": "trophy_3.mp3",
+      "text": "גביע זהב! אתה הכי טוב!"
+    },
+    "start_race": {
+      "file": "start_race.mp3",
+      "text": "מרוץ! תרוץ הכי מהר שאתה יכול!"
+    },
+    "start_swim": {
+      "file": "start_swim.mp3",
+      "text": "מרוץ שחייה! תשחה מהר עד הקיר!"
+    },
+    "start_pull": {
+      "file": "start_pull.mp3",
+      "text": "תחרות מתח! רק מתח שלם נחשב."
+    },
+    "start_pen": {
+      "file": "start_pen.mp3",
+      "text": "פנדלים! תבעט חזק לפינה."
+    },
+    "start_lift": {
+      "file": "start_lift.mp3",
+      "text": "תחרות לחיצת חזה! בוא נראה מי יותר חזק."
+    },
+    "win_1": {
+      "file": "win_1.mp3",
+      "text": "ניצחת! אתה אלוף!"
+    },
+    "win_2": {
+      "file": "win_2.mp3",
+      "text": "וואו עידו! ניצחת אותו!"
+    },
+    "win_3": {
+      "file": "win_3.mp3",
+      "text": "איזה ניצחון! כל הכבוד!"
+    },
+    "lose_1": {
+      "file": "lose_1.mp3",
+      "text": "לא נורא. תתאמן עוד ותנצח בפעם הבאה."
+    },
+    "lose_2": {
+      "file": "lose_2.mp3",
+      "text": "כמעט! עוד קצת אימון ואתה מנצח."
+    },
+    "tie": {
+      "file": "tie.mp3",
+      "text": "תיקו! אתם חזקים בדיוק אותו דבר."
+    },
+    "invite": {
+      "file": "invite.mp3",
+      "text": "יש פה ילד שרוצה להתחרות בך. תלחץ על R!",
+      "tts": "יש פה ילד שרוצה להתחרות בך. תלחץ על אָר!"
+    },
+    "record": {
+      "file": "record.mp3",
+      "text": "שיא חדש! כל הכבוד!"
+    },
+    "tired": {
+      "file": "tired.mp3",
+      "text": "אין לך כוח עידו. לך למקרר לאכול משהו."
+    },
+    "ate": {
+      "file": "ate.mp3",
+      "text": "טעים! עכשיו יש לך כוח."
+    },
+    "machine_level": {
+      "file": "machine_level.mp3",
+      "text": "מכונה חדשה! עכשיו היא כבדה יותר."
+    },
+    "new_clothes": {
+      "file": "new_clothes.mp3",
+      "text": "בגדים חדשים! אתה נראה מעולה!"
+    },
+    "welcome_back_1": {
+      "file": "welcome_back_1.mp3",
+      "text": "ברוך שובך עידו! בוא נמשיך להתאמן."
+    },
+    "welcome_back_2": {
+      "file": "welcome_back_2.mp3",
+      "text": "היי עידו! התגעגעתי. בוא נתאמן!"
+    },
+    "half_way": {
+      "file": "half_way.mp3",
+      "text": "תסתכל על השרירים! אתה נהיה חזק!"
+    },
+    "max_muscles": {
+      "file": "max_muscles.mp3",
+      "text": "וואו! הגעת לשרירים הכי גדולים שיש!"
+    },
+    "perfect_rep_2": {
+      "file": "perfect_rep_2.mp3",
+      "text": "בדיוק ככה!"
+    },
+    "perfect_rep_3": {
+      "file": "perfect_rep_3.mp3",
+      "text": "חזק מאוד!"
+    },
+    "set_done_2": {
+      "file": "set_done_2.mp3",
+      "text": "עוד סט מאחוריך! יופי!"
+    },
+    "first_swim": {
+      "file": "first_swim.mp3",
+      "text": "שחייה מחזקת את כל הגוף!"
     }
+  },
+  "new_2026_12_21": {
+    "voice": "Erez AZzja2JCoYeMe9vDQBll · eleven_v4",
+    "takes": "6 takes with [long pause] between lines, cut at the silences by tools/split-voice.py (raw/ keeps the takes)",
+    "credits": 1168.5
   }
 }

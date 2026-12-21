@@ -312,14 +312,14 @@ export async function createPullup({ player, phys, scene, slot }) {
           hangPose(kid, km, 0); kid.root.visible = true;
           hud.exercise(false);
         });
-        hud.toast(`תחרות מתח נגד ${kid.name}!`, 'big');
+        hud.toast(`תחרות מתח נגד ${kid.name}!`, 'big'); coach?.say('start_pull');
         setTimeout(() => hud.toast(`תור של ${kid.name} · ${'⁦' + TURN + '⁩'} שניות`, 'good'), 900);
       }
       function endContest(result) {
         cs.phase = 'done';
         race?.finish?.(result, cs.kid.name);
         hud.toast(result === 'win' ? `ניצחת את ${cs.kid.name} במתח!` : result === 'tie' ? 'תיקו!' : `${cs.kid.name} ניצח · עוד פעם?`, result === 'win' ? 'big' : 'good');
-        coach?.say(result === 'win' ? 'workout_done' : 'dont_give_up');
+        coach?.say(result === 'win' ? 'win' : result === 'tie' ? 'tie' : 'lose');
         hud.cardio(false); hud.exercise(true, def);
       }
       function cancelContest(msg) {
@@ -685,13 +685,13 @@ export function createTrack({ player, scene, slot, points }) {
         rc = { phase: 'count', left: 3.2, speed, i: w };
         next = 0; t = 0; gates.forEach(x => { x.material = ringMat; });
         rival.prepare(w, 0);
-        hud.toast(`מרוץ נגד ${rival.name}!`, 'big');
+        hud.toast(`מרוץ נגד ${rival.name}!`, 'big'); coach?.say('start_race');
       };
       const endRace = (won) => {
         rc.phase = 'done'; doneT = 4;
         race?.finish?.(won, rival.name);
         hud.toast(won ? `ניצחת את ${rival.name}!` : `${rival.name} ניצח · עוד פעם?`, won ? 'big' : 'good');
-        coach?.say(won ? 'workout_done' : 'dont_give_up');
+        coach?.say(won ? 'win' : 'lose');
       };
       hud.toast('רוצו דרך הטבעות! · R = מרוץ נגד ילד', 'big');
       return {
@@ -723,7 +723,7 @@ export function createTrack({ player, scene, slot, points }) {
               if (isBest) best.track = sec;
               hud.toast(isBest ? `שיא חדש! ${'\u2066' + sec + '\u2069'} שניות` : `הקפה: ${'\u2066' + sec + '\u2069'} שניות`, 'big');
               onRep?.('perfect'); onRep?.('perfect');
-              coach?.say(isBest ? 'perfect_rep' : 'set_done'); onSet?.(st);
+              coach?.say(isBest ? 'record' : 'set_done'); onSet?.(st);
               next = 0; t = 0; gates.forEach(x => { x.material = ringMat; });
             }
           }

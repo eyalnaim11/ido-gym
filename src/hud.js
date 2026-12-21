@@ -2,6 +2,9 @@
 // so "3/8" never flips.
 export const ltr = s => '⁦' + s + '⁩';
 
+// help lines are "a · b · c": a line may only break between the parts ("E" was left alone at the end of a line, "לצאת" on the next)
+const nobreak = html => html.split(' · ').map(t => `<span class="nb">${t}</span>`).join(' · ');
+
 const GROUP_HE = { chest: 'חזה', back: 'גב', shoulders: 'כתפיים', arms: 'ידיים', legs: 'רגליים', abs: 'בטן' };
 
 export function createHud(root = document.getElementById('hud')) {
@@ -17,7 +20,7 @@ export function createHud(root = document.getElementById('hud')) {
       <div class="ex-reps"></div>
       <div class="ex-hint"></div>
       <div class="gauge"><div class="zone z0"></div><div class="zone z1"></div><div class="knob"></div><div class="arrow"></div></div>
-      <div class="ex-help">מזיזים את העכבר למעלה ולמטה · <b>E</b> לצאת</div>
+      <div class="ex-help"><span class="nb">מזיזים את העכבר למעלה ולמטה</span> · <span class="nb"><b>E</b> לצאת</span></div>
     </div>
     <div class="cardio" id="h-cardio"><div class="ex-name">הליכון</div><div class="speed"></div>
       <div class="sbar"><div class="target"></div><div class="cur"></div></div><div class="cprog"><i></i></div>
@@ -25,13 +28,14 @@ export function createHud(root = document.getElementById('hud')) {
     <div class="muscles" id="h-muscles"></div>
     <div class="energy" id="h-energy"><span>אנרגיה</span><div class="ebar"><i></i></div><em></em></div>
     <div class="plan" id="h-plan"></div>
+    <div class="tut" id="h-tut"><div class="tut-n"></div><div class="tut-text"></div><div class="tut-keys"></div><div class="tut-skip"><b>X</b> לדלג על ההדרכה</div></div>
     <div class="subtitle" id="h-sub"></div>
     <div class="toast" id="h-toast"></div>
     <div class="fade" id="h-fade"></div>`;
   const $ = id => root.querySelector(id);
   const prompt = $('#h-prompt'), ex = $('#h-ex'), toast = $('#h-toast'), sub = $('#h-sub'), fade = $('#h-fade');
   const knob = ex.querySelector('.knob'), arrow = ex.querySelector('.arrow');
-  let toastT = 0, subT = 0;
+  let toastT = 0, subT = 0, scene = 0;
 
   const muscleBars = $('#h-muscles');
   muscleBars.innerHTML = Object.entries(GROUP_HE).map(([g, n]) =>
@@ -45,7 +49,15 @@ export function createHud(root = document.getElementById('hud')) {
     plan(items) {
       const done = items.filter(i => i.done).length;
       $('#h-plan').innerHTML = `<div class="ptitle">האימון של היום <span>${ltr(done + '/' + items.length)}</span></div>` +
-        items.map(i => `<div class="pitem${i.done ? ' done' : ''}"><i></i>${i.name}</div>`).join('');
+        items.map(i => `<div class="pitem${i.done ? ' done' : ''}${i.next ? ' next' : ''}"><i></i>${i.name}</div>`).join('');
+    },
+    // the tutorial card at the top: { n, of, text, keys, done } or null
+    tutorial(s) {
+      const el = $('#h-tut'); el.classList.toggle('on', !!s); if (!s) return;
+      el.classList.toggle('done', !!s.done);
+      el.querySelector('.tut-n').textContent = s.done ? 'סיימת את ההדרכה!' : `הדרכה ${ltr(s.n + '/' + s.of)}`;
+      el.querySelector('.tut-text').innerHTML = s.text;
+      el.querySelector('.tut-keys').innerHTML = s.keys ? nobreak(s.keys) : '';
     },
     energy(e, boost) {
       const el = $('#h-energy'); el.querySelector('i').style.width = Math.round(e) + '%';
@@ -73,14 +85,14 @@ export function createHud(root = document.getElementById('hud')) {
       const goingTo = way === 'out' ? 1 : 0;
       const ty = def.mouse > 0 ? goingTo : 1 - goingTo;
       arrow.className = 'arrow ' + (ty > y ? 'down' : 'up');
-      arrow.style.top = (ty * 100) + '%';
+      arrow.style.top = (y * 100) + '%';
       ex.querySelector('.ex-hint').textContent = way === 'out' ? def.hint.out : def.hint.back;
     },
     cardio(on, s) {
       const c = $('#h-cardio'); c.classList.toggle('on', on); if (!on || !s) return;
       c.querySelector('.speed').textContent = s.unit ? `${ltr(String(s.kmh))} ${s.unit}` : `${ltr(s.kmh.toFixed(1))} קמ"ש`;
       c.querySelector('.ex-name').textContent = s.title || (s.unit ? 'קפיצות פיסוק' : 'הליכון');
-      c.querySelector('.ex-help').innerHTML = s.help || (s.unit ? 'לוחצים <b>רווח</b> כשהידיים למעלה · <b>E</b> לצאת' : '<b>W</b> מהר יותר · <b>S</b> לאט יותר · <b>E</b> לרדת');
+      c.querySelector('.ex-help').innerHTML = nobreak(s.help || (s.unit ? 'לוחצים <b>רווח</b> כשהידיים למעלה · <b>E</b> לצאת' : '<b>W</b> מהר יותר · <b>S</b> לאט יותר · <b>E</b> לרדת'));
       c.querySelector('.sbar').style.opacity = s.beat !== undefined ? (0.35 + 0.65 * s.beat) : 1;
       c.querySelector('.target').style.cssText = `left:${s.lo * 100}%;width:${(s.hi - s.lo) * 100}%`;
       c.querySelector('.cur').style.left = (s.cur * 100) + '%';
@@ -90,6 +102,9 @@ export function createHud(root = document.getElementById('hud')) {
     toast(text, kind = '') {
       toast.textContent = text; toast.className = 'toast on ' + kind; toastT = 2.2;
     },
+    // a toast a little later, dropped if he has left (or entered) a station by then (the penalty hint showed up on the cones)
+    later(text, kind, ms) { const e = scene; setTimeout(() => { if (e === scene) this.toast(text, kind); }, ms); },
+    newScene() { scene++; },
     subtitle(text) { sub.textContent = text; sub.classList.add('on'); subT = 3.2; },
     fade(on) { fade.classList.toggle('on', on); },
     update(dt) {

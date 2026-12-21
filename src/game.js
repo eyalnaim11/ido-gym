@@ -13,6 +13,8 @@ import { sfx, setupSounds, repSound, putDownSound } from './sfx.js';
 import { music } from './music.js';
 import { createSwimRace } from './swimrace.js';
 import { withLiftContest, idoStrength } from './liftcontest.js';
+import { createGuide } from './guide.js';
+import { createTutorial } from './tutorial.js';
 
 const USE_RADIUS = 1.0;
 const QUALITY_HE = { perfect: 'מושלם!', good: 'יפה!', fast: 'לאט יותר' };
@@ -91,10 +93,16 @@ export async function setupGame(game) {
   game.trophyCtx = trophyCtx;
   function trophyCheck() {
     const got = checkTrophies(save, trophyCtx());
-    got.forEach(({ c, k }, i) => setTimeout(() => { hud.toast(`גביע ${TIERS[k].he}! ${c.he}`, 'big'); hud.coins(save.coins); coach.say('perfect_rep'); }, 1500 + i * 2300));
+    got.forEach(({ c, k }, i) => setTimeout(() => { hud.toast(`גביע ${TIERS[k].he}! ${c.he}`, 'big'); hud.coins(save.coins); coach.say('trophy_' + k); }, 1500 + i * 2300));
     if (got.length) { trophies.rebuild(); persist(); }
   }
   game.trophyCheck = trophyCheck;
+  // the floor path (guide.js) and the first-minutes tutorial (tutorial.js); a save that has already trained skips the tutorial
+  const guide = createGuide({ scene, phys, player, house });
+  if (save.tutorialDone === undefined && save.totalReps > 0) save.tutorialDone = true;
+  save.said = save.said || {};                       // one-time coach lines already said (half way, first swim, contest invites)
+  const tut = createTutorial({ hud, coach, save, persist, stations: () => stations });
+  game.guide = guide; game.tutorial = tut;
   game.stations = stations; game.hud = hud; game.coach = coach; game.save = save;
   // swim race against a rival kid, wall to wall (R while swimming at the deep end wall; swimrace.js)
   const swimRace = createSwimRace({ player, scene, house, hud, coach, camera: game.camera, phys, rig, race: {
@@ -125,13 +133,16 @@ export async function setupGame(game) {
     const wasTired = save.energy < 15;
     const grew = addRep(save, station.type, gains, quality);
     hud.energy(save.energy, save.boost);
-    if (!wasTired && save.energy < 15) hud.subtitle('אין כוח… כדאי לאכול משהו במטבח (מקרר)');
+    if (!wasTired && save.energy < 15) { if (!coach.say('tired')) hud.subtitle('אין כוח… כדאי לאכול משהו במטבח (מקרר)'); }
+    const avg = Object.values(save.muscles).reduce((a, b) => a + b, 0) / 6;
     player.muscles.set(save.muscles);
     hud.muscles(save.muscles, gains);
     hud.coins(save.coins);
     if (station.type !== 'swim') hud.toast(QUALITY_HE[quality], quality); else if (!swimRace.active) hud.toast('שחייה!', 'perfect');   // in a race the race talks
     repSound(station.type);
-    if (grew.length) { coach.say('muscles_grew'); hud.toast('השרירים גדלו!', 'big'); }
+    if (avg >= 0.999 && !save.said.max) { save.said.max = true; coach.say('max_muscles'); hud.toast('השרירים הכי גדולים שיש!', 'big'); }
+    else if (avg >= 0.5 && !save.said.half) { save.said.half = true; coach.say('half_way'); hud.toast('חצי דרך לשרירים ענקיים!', 'big'); }
+    else if (grew.length) { coach.say('muscles_grew'); hud.toast('השרירים גדלו!', 'big'); }
     trophyCheck();
   }
 
@@ -148,12 +159,17 @@ export async function setupGame(game) {
     const shuffled = all.map(x => [rnd(), x]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
     const cardio = shuffled.find(x => x.cardio);
     plan = [cardio, ...shuffled.filter(x => x !== cardio && !x.cardio)].filter(Boolean).slice(0, 5);
+    const at = id => stations.find(s => s.type === id)?.usePoint;
+    let here = house?.spawn?.pos || player.root.position; const left = [...plan]; plan = [];
+    while (left.length) { left.sort((a, b) => (at(a.id)?.distanceTo(here) ?? 99) - (at(b.id)?.distanceTo(here) ?? 99)); const x = left.shift(); plan.push(x); here = at(x.id) || here; }
   };
   makePlan();
-  const showPlan = () => hud.plan(plan.map(x => ({ ...x, done: !!save.today.done[x.id] })));
+  const nextPlan = () => plan.find(x => !save.today.done[x.id]);
+  const showPlan = () => { const nx = nextPlan(); hud.plan(plan.map(x => ({ ...x, done: !!save.today.done[x.id], next: x === nx }))); };
   showPlan();
   function setDone(station) {
     save.sets[station.type] = (save.sets[station.type] || 0) + 1;
+    tut.on('set', station);
     if (!save.today.done[station.type]) {
       save.today.done[station.type] = true;
       if (plan.every(x => save.today.done[x.id])) {
@@ -195,7 +211,7 @@ export async function setupGame(game) {
   }
   function enter(station) {
     return fadeDo(() => {
-      hud.prompt(null);
+      hud.prompt(null); hud.newScene();
       if (station.kind === 'cardio' || station.kind === 'pullup' || station.kind === 'track' || station.kind === 'football') {
         active = station.start({ coach, hud, onRep: q => onRep(station, q), onSet: () => setDone(station), best: save.best,
           fade: fadeDo, camera: game.camera, shot: s => rig.setShot(s || clearShot(station)),
@@ -243,12 +259,16 @@ export async function setupGame(game) {
       }
       active.station = station;
       rig.setShot(clearShot(station));
+      tut.on('enter', station);
+      // the first time at a station with a contest, the coach tells him about it
+      const contest = { bench: 1, pullup: 1, track: 1, penalty: 1 }[station.type];
+      if (contest && !save.said['invite_' + station.type] && !tut.active) { save.said['invite_' + station.type] = true; setTimeout(() => { if (active?.station === station) coach.say('invite'); }, 2600); }
     });
   }
   function leave() {
     const station = active.station;
     return fadeDo(() => {
-      active.stop(); active = null;
+      active.stop(); active = null; hud.newScene(); tut.on('leave', station);
       putDownSound(station.type);
       hud.exercise(false); hud.cardio(false);
       rig.setShot(null);
@@ -282,21 +302,29 @@ export async function setupGame(game) {
     save.coins -= f.price; save.energy = Math.min(100, save.energy + f.energy);
     if (f.boost) save.boost = (save.boost || 0) + f.boost;
     hud.coins(save.coins); hud.energy(save.energy, save.boost);
-    closeFood(); persist();
+    closeFood(); persist(); tut.on('eat');
     // a short eating animation in front of the fridge
     const clip = player.clips.Consume_Item || player.clips.Consume;
     if (clip) {
       const a = player.mixer.clipAction(clip); a.reset().setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; a.play();
       player.lock(dt => { a.setEffectiveWeight(1); player.mixerPose(dt); });
       busy = true;
-      setTimeout(() => { a.stop(); player.unlock(player.ch.feet.clone()); busy = false; hud.toast(`${f.name}! +${'\u2066' + f.energy + '\u2069'} אנרגיה`, 'big'); }, game.test ? 0 : 2200);
+      setTimeout(() => { a.stop(); player.unlock(player.ch.feet.clone()); busy = false; hud.toast(`${f.name}! +${'\u2066' + f.energy + '\u2069'} אנרגיה`, 'big'); if (!tut.active) coach.say('ate'); }, game.test ? 0 : 2200);
     }
   }
   game.openFood = openFood; game.eat = eat;
   game.activeExercise = () => active;
 
+  // the floor path: to the tutorial's spot, else to the next open item of today's workout
+  let lastNear = null;
+  function guideStep(dt) {
+    const nx = nextPlan(), st = nx && stations.find(x => x.type === nx.id);
+    guide.setTarget(tut.active ? tut.target() : st?.usePoint || null);
+    guide.update(dt, !!active || game.photo || save.settings.path === false || busy || swimRace.active);
+  }
   game.onStep = (dt, inp) => {
     if (game.paused) return;
+    guideStep(dt);
     save.playSeconds += dt;
     hud.update(dt);
     if (save.energy < 100 && !active) { save.energy = Math.min(100, save.energy + dt / 30); if (Math.random() < dt) hud.energy(save.energy, save.boost); }
@@ -314,6 +342,7 @@ export async function setupGame(game) {
       if (inp.use || inp.esc) leave();
       return;
     }
+    if (player.st.swimming && !save.said.swim) { save.said.swim = true; coach.say('first_swim'); }
     // swimming counts as training: every 8 m swum = one "rep" for back/shoulders/arms
     if (player.st.swimming && player.st.swum >= 8) {
       player.st.swum -= 8;
@@ -321,6 +350,8 @@ export async function setupGame(game) {
     }
     const s = near();
     hud.prompt(s ? (s.def?.name || s.name) : null);
+    if (s !== lastNear) { lastNear = s; if (s) tut.on('near', s); }
+    tut.update(dt, s?.type || null);
     if (s && inp.use) { if (s.kind === 'food') openFood(s); else enter(s); }
     if (house?.roomAt) hud.room(house.roomAt(player.root.position));
   };
@@ -377,7 +408,7 @@ function setupShop(game, { save, hud, coach, persist, stations, fadeDo, buildSta
   function wear(part, hex) {
     const id = part + hex, i = OUTFIT_COLORS[part].findIndex(c => c[0] === hex);
     const owned = i === 0 || save.owned.includes(id);
-    if (!owned) { if (save.coins < OUTFIT_PRICE) return; save.coins -= OUTFIT_PRICE; save.owned.push(id); }
+    if (!owned) { if (save.coins < OUTFIT_PRICE) return; save.coins -= OUTFIT_PRICE; save.owned.push(id); coach.say('new_clothes'); }
     save.outfit[part] = hex; player.outfit.set({ [part]: hex }); persist(); render();
   }
   async function buy(what) {
@@ -393,8 +424,8 @@ function setupShop(game, { save, hud, coach, persist, stations, fadeDo, buildSta
       await buildStations();
       game.photos?.rebuild(); game.trophies?.rebuild();
       player.unlock(house.spawn.pos.clone(), house.spawn.rotY); rig.snapBehind();
-      rebuildPlan(); hud.fade(false); busyUpgrade = false;
-      hud.toast('הבית גדל!', 'big'); coach.say('muscles_grew');
+      rebuildPlan(); game.guide?.reset(); hud.fade(false); busyUpgrade = false;
+      hud.toast('הבית גדל!', 'big'); if (!coach.say('house_' + next)) coach.say('muscles_grew');
       persist();
       return;
     }
@@ -403,15 +434,15 @@ function setupShop(game, { save, hud, coach, persist, stations, fadeDo, buildSta
     if (!price || save.coins < price) return;
     save.coins -= price; save.levels[what] = lv + 1; persist();
     s.machine.setLevel(lv + 1);
-    hud.coins(save.coins); hud.toast(`${s.def?.name || s.name} · רמה ${ltr(String(lv + 1))}`, 'big');
+    hud.coins(save.coins); hud.toast(`${s.def?.name || s.name} · רמה ${ltr(String(lv + 1))}`, 'big'); coach.say('machine_level');
     render();
   }
   let busyUpgrade = false;
   const open = () => {
     if (game.paused || game.activeExercise() || busyUpgrade) return;
-    game.paused = 'shop'; render(); el.style.display = 'flex'; input.exitLock();
+    game.paused = 'shop'; render(); el.style.display = 'flex'; input.exitLock(); game.tutorial?.on('shop-open');
   };
-  const close = () => { el.style.display = 'none'; game.paused = false; hud.coins(save.coins); input.requestLock(); };
+  const close = () => { el.style.display = 'none'; game.paused = false; hud.coins(save.coins); input.requestLock(); game.tutorial?.on('shop-close'); };
   game.openShop = open; game.buy = buy; game.closeShop = close;
   list.addEventListener('click', e => {
     const b = e.target.closest('button[data-buy]'); if (b) buy(b.dataset.buy);
@@ -434,6 +465,8 @@ function setupPause(game, save, coach, persist) {
   $('p-music').value = save.settings.music;
   music.volume = save.settings.music;
   $('p-q').value = game.quality.level;
+  $('p-path').value = save.settings.path === false ? 'off' : 'on';
+  $('p-path').onchange = e => { save.settings.path = e.target.value === 'on'; persist(); };
   const open = () => { if (game.test || game.paused) return; game.paused = true; persist(); $('p-code').value = exportCode(save); $('p-msg').textContent = ''; el.style.display = 'flex'; };
   const close = () => { el.style.display = 'none'; game.paused = false; game.input.requestLock(); };
   game.openPause = open;
