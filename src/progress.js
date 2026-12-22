@@ -15,7 +15,7 @@ export function newSave() {
     created: Date.now(),
     houseStage: 1,
     muscles: Object.fromEntries(MUSCLE_GROUPS.map(g => [g, 0])),
-    reps: {}, sets: {}, totalReps: 0, perfectReps: 0, races: { played: 0, wins: 0, swimPlayed: 0, swimWins: 0, pullPlayed: 0, pullWins: 0, penPlayed: 0, penWins: 0, liftPlayed: 0, liftWins: 0 },
+    reps: {}, sets: {}, stars: {}, totalReps: 0, perfectReps: 0, races: { played: 0, wins: 0, swimPlayed: 0, swimWins: 0, pullPlayed: 0, pullWins: 0, penPlayed: 0, penWins: 0, liftPlayed: 0, liftWins: 0 },
     coins: 0, playSeconds: 0, today: null, levels: {}, best: {}, energy: 100, trophies: {}, workouts: 0,
     settings: { volume: 0.9, sfx: 0.8, music: 0.5, quality: null },
   };
@@ -25,7 +25,7 @@ function migrate(s) {
   if (!s || typeof s !== 'object') return newSave();
   const base = newSave();
   const out = { ...base, ...s, muscles: { ...base.muscles, ...(s.muscles || {}) }, settings: { ...base.settings, ...(s.settings || {}) },
-    levels: { ...(s.levels || {}) }, best: { ...(s.best || {}) }, trophies: { ...(s.trophies || {}) }, races: { ...base.races, ...(s.races || {}) } };
+    levels: { ...(s.levels || {}) }, best: { ...(s.best || {}) }, stars: { ...(s.stars || {}) }, trophies: { ...(s.trophies || {}) }, races: { ...base.races, ...(s.races || {}) } };
   out.v = SAVE_VERSION;
   return out;
 }

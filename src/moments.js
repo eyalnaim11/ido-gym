@@ -43,6 +43,7 @@ export function createMoments({ game, player, rig, hud, save }) {
       last = list[Math.floor(Math.random() * list.length)];
       if (!filmHim(last)) filmHim('pump');
     },
+    move(name) { return filmHim(name); },
     flex() { if (!player.life.emote || player.life.emote !== 'flex') filmHim('flex'); },
     // right after a set the trained muscles are a little fuller; it fades in 20 s (never over the maximum)
     pump(gains) { if (gains) { pumpG = gains; pumpK = 1; } },
@@ -78,7 +79,7 @@ export function createMoments({ game, player, rig, hud, save }) {
     update(dt) {
       if (film && input.keys.has('KeyE')) game.skipFilm = true;
       const f = input.keys.has('KeyF');
-      if (f && !fWas && !game.revealing && player.st.mode === 'free' && player.st.grounded && player.st.speed < 0.3 && !game.swimRace?.active) api.flex();
+      if (f && !fWas && !game.revealing && !game.titleOn && player.st.mode === 'free' && player.st.grounded && player.st.speed < 0.3 && !game.swimRace?.active) api.flex();
       fWas = f;
       if (pumpK > 0 && ++pumpN % 4 === 0) {
         pumpK = Math.max(0, pumpK - dt * 4 / 20);

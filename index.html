@@ -12,10 +12,12 @@
 <body>
 <canvas id="game"></canvas>
 <div id="hud"></div>
-<div id="loading" class="screen"><div class="card"><div class="title">חדר הכושר של עידו</div><div id="loading-msg">טוען…</div><div class="bar"><i></i></div></div></div>
-<div id="start" class="screen" style="display:none"><div class="card"><div class="title">חדר הכושר של עידו</div>
-  <div class="keys"><span><b>W A S D</b> הליכה</span><span><b>Shift</b> ספרינט</span><span><b>רווח</b> קפיצה</span><span><b>E</b> להתאמן</span><span><b>F</b> להראות שרירים</span><span><b>B</b> חנות</span><span><b>עכבר</b> להסתכל</span></div>
-  <div class="go">לחצו כדי להתחיל</div></div></div>
+<div id="loading" class="screen"><div class="logo"><small>חדר הכושר של</small><b>עידו</b></div>
+  <div class="load"><div class="lrow"><span id="loading-tip"></span><span id="loading-msg">טוען…</span></div><div class="bar"><i></i></div></div></div>
+<div id="start" class="screen" style="display:none"><div class="logo"><small>חדר הכושר של</small><b>עידו</b></div>
+  <div class="menu"><button class="main" data-m="play">להתחיל</button><button data-m="settings">הגדרות</button><button data-m="how">איך משחקים</button></div>
+  <div class="how"><b>W A S D</b><span>הליכה</span><b>Shift</b><span>ריצה מהירה</span><b>רווח</b><span>קפיצה</span><b>E</b><span>להתאמן</span><b>G</b><span>ריקודים ותנועות</span><b>F</b><span>להראות שרירים</span><b>B</b><span>חנות</span><b>Tab</b><span>מצב השרירים והאימון</span><span class="back" data-m="back">חזרה</span></div>
+  <div class="tstats"></div></div>
 <div id="pause" class="screen" style="display:none"><div class="card pause-card">
   <div class="title">הפסקה</div>
   <div class="go" id="p-resume">להמשיך לשחק</div>
@@ -23,6 +25,7 @@
   <div class="prow"><span>עוצמת הצלילים</span><input type="range" id="p-sfx" min="0" max="1" step="0.05"></div>
   <div class="prow"><span>עוצמת המוזיקה</span><input type="range" id="p-music" min="0" max="1" step="0.05"></div>
   <div class="prow"><span>שביל על הרצפה</span><select id="p-path"><option value="on">מופעל</option><option value="off">כבוי</option></select></div>
+  <div class="prow"><span>רעידת מצלמה</span><select id="p-shake"><option value="on">מופעלת</option><option value="off">כבויה</option></select></div>
   <div class="prow"><span>גרפיקה</span><select id="p-q"><option value="high">גבוהה</option><option value="medium">בינונית</option><option value="low">נמוכה</option></select></div>
   <div class="psave"><div class="psub">קוד שמירה (כדי לא לאבד את ההתקדמות)</div>
     <textarea id="p-code" rows="2" spellcheck="false"></textarea>

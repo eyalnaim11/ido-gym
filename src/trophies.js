@@ -18,6 +18,7 @@ export const CHALLENGES = [
   { id: 'penwins', he: 'ניצחונות בפנדלים', unit: 'ניצחונות', tiers: [1, 5, 15], value: s => s.races?.penWins || 0 },
   { id: 'reps', he: 'חזרות בכל המכונות', unit: 'חזרות', tiers: [100, 600, 2500], value: s => s.totalReps || 0 },
   { id: 'muscles', he: 'שרירים', unit: '%', tiers: [33, 66, 100], value: s => { const v = Object.values(s.muscles); return Math.round(100 * v.reduce((a, b) => a + b, 0) / v.length); } },
+  { id: 'stars', he: 'תרגילים ב-3 כוכבים', unit: 'תרגילים', tiers: [4, 9, 14], value: s => Object.values(s.stars || {}).filter(x => x >= 3).length },
   { id: 'workouts', he: 'ימי אימון מלאים', unit: 'ימים', tiers: [3, 10, 30], value: s => s.workouts || 0 },
 ];
 

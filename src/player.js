@@ -67,7 +67,7 @@ export async function createPlayer({ scene, phys, url = new URLSearchParams(loca
   const clips = Object.fromEntries(gltf.animations.map(c => [c.name, c]));
   if (clips.Run_09_01) { clips.Run_sprint = clips.Run_09_01.clone(); clips.Run_sprint.name = 'Run_sprint'; }
   else { clips.Run_09_01 = clips.Jog; clips.Run_sprint = clips.Sprint; }
-  for (const name of ['Idle_ShakeOff', 'Idle_FoldArms', 'Victory', 'Victory_Fist_Pump', 'Cheering_Two_Hands', 'Idle_A', 'Walk', 'Jog', 'Sprint', 'Jump_Start', 'Jump_air', 'Jump_Land', 'Swim_Fwd', 'Swim_Idle', 'Consume', 'Consume_Item']) {
+  for (const name of ['Idle_ShakeOff', 'Idle_FoldArms', 'Victory', 'Victory_Fist_Pump', 'Cheering_Two_Hands', 'Idle_A', 'Idle_Subtle', 'Run_Jump', 'Greeting', 'Clapping', 'Dance_Simple', 'Dance_Arm_Pump', 'Dab', 'Kick_Side', 'Backflip', 'Walk', 'Jog', 'Sprint', 'Jump_Start', 'Jump_air', 'Jump_Land', 'Swim_Fwd', 'Swim_Idle', 'Consume', 'Consume_Item']) {
     const c = clips[name]; if (!c) continue;
     for (const t of c.tracks) if (t.name.endsWith('Hips.position')) {
       const v = t.values, x0 = v[0], z0 = v[2];
@@ -92,9 +92,12 @@ export async function createPlayer({ scene, phys, url = new URLSearchParams(loca
     a.enabled = true; a.setEffectiveWeight(0); a.play();
     return a;
   };
-  const idle = act('Idle_A');
+  // standing: the quieter, narrower stance (Idle_A stays loaded with weight 0: the treadmill and the contests drive it themselves)
+  const idleA = act('Idle_A'), idle = act('Idle_Subtle');
   const gaits = GAITS.map(g => ({ ...g, action: act(g.clip) }));
-  const air = act('Jump_air');
+  // the jump is four poses the flight itself moves through (see airPoses): push-off, tuck or a running leap, legs reaching for the ground
+  const air = act('Jump_air'), rise = act('Jump_Start'), leap = act('Run_Jump'), reach = act('Jump_Land');
+  rise.time = 0.13; leap.time = 0.45; reach.time = 0; for (const a of [rise, leap, reach]) a.paused = true;
   const swimF = act('Swim_Fwd'), swimI = act('Swim_Idle');
   // float heights: how far below the water surface the root sits so the body is at the surface
   const floatH = {};
@@ -196,7 +199,7 @@ export async function createPlayer({ scene, phys, url = new URLSearchParams(loca
     }
     root.updateMatrixWorld(true);
   }
-  function footReset() { fx.shift = 0; legs.forEach(l => { l.off = 0; }); scaler.position.y = 0; scaler.rotation.set(0, 0, 0); life.reset(); }
+  function footReset() { plant.on = 0; plant.feet.forEach(f => { f.set = false; f.t = -1; }); fx.shift = 0; legs.forEach(l => { l.off = 0; }); scaler.position.y = 0; scaler.rotation.set(0, 0, 0); life.reset(); }
 
   const life = createBodyLife({ root, scaler, bones, clips, mixer });
 
@@ -210,7 +213,7 @@ export async function createPlayer({ scene, phys, url = new URLSearchParams(loca
     swimF.setEffectiveWeight(st.weights.sf); swimI.setEffectiveWeight(st.weights.si);
     const em = life.emoteWeight;                    // a one-off move (shaking off the arms, a fist pump) takes over the idle's share
     idle.setEffectiveWeight(st.weights.idle * (1 - em)); life.weigh(st.weights.idle * em);
-    air.setEffectiveWeight(st.weights.air);
+    airPoses(dt);
     let cw = 0;
     gaits.forEach((g, i) => { const c = g.calm || 0; g.action.setEffectiveWeight(st.weights.g[i] * (1 - c)); cw += st.weights.g[i] * c; });
     calm.setEffectiveWeight(cw);
@@ -219,15 +222,91 @@ export async function createPlayer({ scene, phys, url = new URLSearchParams(loca
   // The feet of two gaits must agree while one fades into the other, or the legs cross and slide for a moment. Where a foot lands in each
   // clip (same table as sfx.js): walk 0.26 / 0.8, run 0.1 / 0.565; the sprint is the same clip as the run, so it takes over its exact phase.
   const LAND = [[0.26, 0.8], [0.1, 0.565], [0.1, 0.565]];
-  let lastG = -1;
+  let lastG = -1, LAND_FOOT = [0.1, 0.565];
   function syncGait(gi) {
     if (gi === lastG) { if (gi && st.weights.g[3 - gi] > 0.01) gaits[3 - gi].action.time = gaits[gi].action.time; return; }
     const from = lastG; lastG = gi;
-    if (from < 0 || st.weights.g[from] < 0.15 || st.weights.g[gi] > 0.3) return;
+    // from standing: the first step starts with the feet together and one foot just lifting (the cycle used to start anywhere: a leg kicked out behind)
+    if (from < 0) { if (st.weights.idle > 0.6) { gaits[0].action.time = 0.27 * gaits[0].action.getClip().duration; for (const g of gaits.slice(1)) g.action.time = 0.12 * g.action.getClip().duration; } return; }
+    if ( st.weights.g[from] < 0.15 || st.weights.g[gi] > 0.3) return;
     const A = gaits[from].action, B = gaits[gi].action, [a0, a1] = LAND[from], [b0, b1] = LAND[gi];
     const ph = A.time / A.getClip().duration, u = ph >= a0 && ph < a1 ? (ph - a0) / (a1 - a0) : 1 + ((ph - a1 + 1) % 1) / (1 - a1 + a0);     // 0..1 left step, 1..2 right step
     const q = u < 1 ? b0 + u * (b1 - b0) : (b1 + (u - 1) * (1 - b1 + b0)) % 1;
     B.time = q * B.getClip().duration;
+  }
+
+  // where in the flight he is comes from the vertical speed: 0 = just left the ground, 0.5 = the top, 1 = as fast down as he went up
+  const airK = { rise: 0, tuck: 1, leap: 0, reach: 0 };
+  function airPoses(dt) {
+    const S = THREE.MathUtils.smoothstep, p = (JUMP_V - st.vy) / (2 * JUMP_V), run = S(st.speed, 1.3, 2.4);
+    const up = st.jumped ? 1 - S(p, 0.05, 0.38) : 0, down = S(p, 0.6, 0.95), mid = Math.max(0, 1 - up - down), k = 1 - Math.exp(-22 * dt);
+    for (const [n, v] of [['rise', up * (1 - 0.45 * run)], ['tuck', mid * (1 - 0.62 * run)], ['leap', (mid * 0.62 + up * 0.45) * run], ['reach', down]]) airK[n] += (v - airK[n]) * k;
+    const sum = airK.rise + airK.tuck + airK.leap + airK.reach || 1;
+    const w = st.weights.air / sum;
+    rise.setEffectiveWeight(w * airK.rise); air.setEffectiveWeight(w * airK.tuck); leap.setEffectiveWeight(w * airK.leap); reach.setEffectiveWeight(w * airK.reach);
+  }
+
+  // Standing arms hang by his side: the clips hold them out like a toy figure. Rotates the upper arms in (bigger arms less) and bends the
+  // elbows a touch. w = share of standing / slow walking; running keeps its own arms exactly.
+  const qa = new THREE.Quaternion(), axF = new THREE.Vector3(), axS = new THREE.Vector3();
+  function hangArms(w) {
+    if (w < 0.01) return;
+    const L = muscles.level || {}, bulk = Math.max(L.shoulders || 0, L.back || 0, L.arms || 0);
+    axF.set(Math.sin(yaw), 0, Math.cos(yaw)); axS.set(Math.cos(yaw), 0, -Math.sin(yaw));
+    for (const [n, sg] of [['Left', 1], ['Right', -1]]) {
+      rotateWorld(bones[n + 'Arm'], qa.setFromAxisAngle(axF, -sg * w * 0.16 * (1 - 0.75 * bulk)));
+      rotateWorld(bones[n + 'ForeArm'], qa.setFromAxisAngle(axS, -w * 0.2));
+      rotateWorld(bones[n + 'ForeArm'], qa.setFromAxisAngle(axF, -sg * w * 0.08));
+    }
+  }
+
+  // Standing feet stay where they are. When he stops, each foot is still where the last stride put it; it then takes a small real step to the
+  // standing pose, one foot at a time (before: both feet slid there). The same lock lets the hips sway over still feet.
+  const plant = { on: 0, feet: legs.map(() => ({ x: 0, y: 0, z: 0, fx: 0, fy: 0, fz: 0, t: -1, set: false })), last: legs.map(() => new THREE.Vector3()), sway: 0 };
+  function plantFeet(dt, want) {
+    plant.on = THREE.MathUtils.clamp(plant.on + (want ? dt / 0.05 : -dt / 0.12), 0, 1);
+    const k = plant.on;
+    if (k > 0) {
+      const S = THREE.MathUtils.smoothstep, stepping = plant.feet.some(f => f.t >= 0);
+      let busy = stepping;
+      // weight shifting slowly from one leg to the other
+      plant.sway += dt;
+      const sw = (Math.sin(plant.sway * 0.62) + 0.35 * Math.sin(plant.sway * 1.43)) * 0.013 * k;
+      const lift = plant.feet.reduce((a, f) => Math.max(a, f.t >= 0 ? Math.sin(Math.PI * f.t) : 0), 0);
+      const hip = bones.Hips, p0 = hip.getWorldPosition(new THREE.Vector3());
+      const feet = legs.map((L, i) => ({ p: L.foot.getWorldPosition(new THREE.Vector3()), q: L.foot.getWorldQuaternion(new THREE.Quaternion()), k: L.knee.getWorldPosition(new THREE.Vector3()) }));
+      p0.x += Math.cos(yaw) * sw; p0.z -= Math.sin(yaw) * sw; p0.y -= Math.abs(sw) * 0.25 + 0.008 * k + 0.012 * lift;
+      hip.position.copy(hip.parent.worldToLocal(p0));
+      rotateWorld(bones.Spine, qa.setFromAxisAngle(axF.set(Math.sin(yaw), 0, Math.cos(yaw)), sw * 1.6));
+      root.updateMatrixWorld(true);
+      legs.forEach((L, i) => {
+        const f = plant.feet[i], c = feet[i].p, gy = c.y;
+        if (!f.set) { const l = plant.last[i]; f.set = true; f.x = l.x; f.y = Math.max(0, l.y - gy); f.z = l.z; f.t = -1; if (Math.hypot(f.x - c.x, f.z - c.z) > 0.6) { f.x = c.x; f.z = c.z; f.y = 0; } }
+        let far = Math.hypot(f.x - c.x, f.z - c.z);
+        if (far > 0.6) { f.x = c.x; f.z = c.z; f.y = 0; f.t = -1; far = 0; }      // he was moved (a station, a new house)
+        if (f.t < 0 && ((f.y > 0.015) || (!busy && far > 0.035))) { f.fx = f.x; f.fy = f.y; f.fz = f.z; f.t = 0; busy = true; f.far = far; }
+        if (f.t >= 0) {
+          f.t += dt / (0.2 + 0.25 * Math.min(0.4, f.far));
+          const u = S(Math.min(1, f.t), 0, 1);
+          f.x = f.fx + (c.x - f.fx) * u; f.z = f.fz + (c.z - f.fz) * u; f.y = f.fy * (1 - u) + Math.sin(Math.PI * Math.min(1, f.t)) * (0.02 + 0.12 * Math.min(0.35, f.far));
+          if (f.t >= 1) { f.t = -1; f.y = 0; }
+        }
+        pt.set(c.x + (f.x - c.x) * k, gy + f.y * k, c.z + (f.z - c.z) * k);
+        pole.copy(feet[i].k); pole.x += Math.sin(yaw) * 0.15; pole.z += Math.cos(yaw) * 0.15;
+        solveTwoBone(L.up, L.knee, L.foot, pt, pole);
+        rotateWorld(L.foot, fq2.copy(feet[i].q).multiply(L.foot.getWorldQuaternion(new THREE.Quaternion()).invert()));
+      });
+      root.updateMatrixWorld(true);
+    } else plant.feet.forEach(f => { f.set = false; f.t = -1; });
+    legs.forEach((L, i) => L.foot.getWorldPosition(plant.last[i]));
+  }
+
+  // the foot that is in front when he lands running is the one the stride goes on from
+  function touchDown() {
+    if (st.speed < 1.2) return;
+    const fwd = i => { legs[i].foot.getWorldPosition(pt); return (pt.x - root.position.x) * Math.sin(yaw) + (pt.z - root.position.z) * Math.cos(yaw); };
+    const i = fwd(0) > fwd(1) ? 0 : 1, gi = st.speed >= gaits[2].min ? 2 : 1, a = gaits[gi].action;
+    a.time = LAND_FOOT[i] * a.getClip().duration; gaits[3 - gi].action.time = a.time; lastG = gi;
   }
 
   function updateFree(dt, input, camYaw) {
@@ -265,23 +344,34 @@ export async function createPlayer({ scene, phys, url = new URLSearchParams(loca
     // accelerate towards wish * top
     tmp.copy(wish).multiplyScalar(top);
     const dv = tmp.sub(st.vel);
-    const maxDv = (tmp.lengthSq() > st.vel.lengthSq() ? ACCEL : DECEL) * dt;
+    // he pushes off in the direction he faces: with the back to the new direction he turns first and speeds up as he comes round
+    const face = wish.lengthSq() ? wish.x * Math.sin(yaw) + wish.z * Math.cos(yaw) : 1, v0 = Math.hypot(st.vel.x, st.vel.z);
+    const braking = v0 > 0.4 && wish.lengthSq() > 0 && st.vel.x * wish.x + st.vel.z * wish.z < -0.2 * v0;
+    const turnFirst = st.grounded && !braking && v0 < 1.2 ? 0.45 + 0.55 * THREE.MathUtils.smoothstep(face, -0.6, 0.5) : 1;
+    const maxDv = (braking ? 15 : tmp.lengthSq() > st.vel.lengthSq() ? ACCEL * turnFirst : DECEL) * dt;
     if (dv.length() > maxDv) dv.setLength(maxDv);
     st.vel.add(dv);
     if (!st.grounded) st.vel.multiplyScalar(1 - 0.5 * dt);   // a little air drag, still steerable
 
     // turn towards the movement (or keep facing)
-    if (st.vel.lengthSq() > 0.04) {
-      const want = Math.atan2(st.vel.x, st.vel.z);
+    // while he brakes for a turn back he already swings round towards where he is going; the turn itself starts and ends softly
+    if (st.vel.lengthSq() > 0.04 || wish.lengthSq()) {
+      const toWish = wish.lengthSq() && (st.speed < 1.2 || braking);
+      const want = toWish ? Math.atan2(wish.x, wish.z) : Math.atan2(st.vel.x, st.vel.z);
       let d = want - yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
-      yaw += Math.sign(d) * Math.min(Math.abs(d), TURN_RATE * dt);
-    }
+      if (Math.abs(d) > 2.9 && Math.abs(st.omega || 0) > 1) d = Math.sign(st.omega) * Math.abs(d);     // half way round: keep turning the same way
+      const wantW = THREE.MathUtils.clamp(d * 14, -TURN_RATE * 1.15, TURN_RATE * 1.15), dW = 95 * dt;
+      st.omega = (st.omega || 0) + THREE.MathUtils.clamp(wantW - (st.omega || 0), -dW, dW);
+      const s1 = st.omega * dt; yaw += Math.sign(d) === Math.sign(s1) && Math.abs(s1) > Math.abs(d) ? d : s1;
+    } else st.omega = 0;
+    if (braking && v0 > 1.6 && st.grounded) life.brake(dt);
 
     // gravity + jump
     if (st.grounded) {
       st.vy = 0;                          // snap-to-ground keeps him down (a constant push made Rapier drop whole frames)
-      if (input.jump) { st.vy = JUMP_V; st.grounded = false; st.jumped = true; input.jump = false; }
-    } else st.vy -= GRAVITY * dt;
+      if (input.jump) { input.jump = false; if (!st.wind) { st.wind = st.speed > 1.2 ? 0.035 : 0.1; life.crouch(st.speed > 1.2 ? 0.35 : 1); } }
+      if (st.wind) { st.wind -= dt; if (st.wind <= 0) { st.wind = 0; st.vy = JUMP_V; st.grounded = false; st.jumped = true; life.pushOff(); } }     // the knees bend first
+    } else { st.vy -= GRAVITY * dt; st.wind = 0; }
 
     const fall = st.vy, yaw0 = st.yaw0 ?? yaw; st.yaw0 = yaw;
     const res = ch.move(st.vel.x * dt, st.vy * dt, st.vel.z * dt);
@@ -309,7 +399,7 @@ export async function createPlayer({ scene, phys, url = new URLSearchParams(loca
     if (!st.grounded && wasGrounded && st.vy < 0) st.vy = 0;     // walked off an edge: start falling from 0
     if (st.vy > 0 && res.moved.y < st.vy * dt * 0.5) st.vy = 0;   // head bump
     st.airT = st.grounded ? 0 : (st.airT || 0) + dt;
-    if (st.grounded) { if (!wasGrounded && fall < -1.2) life.land(-fall, st.speed); st.jumped = false; }
+    if (st.grounded) { if (!wasGrounded && fall < -1.2) { life.land(-fall, st.speed); touchDown(); } st.jumped = false; }
 
     root.position.copy(ch.feet);
     root.rotation.set(0, yaw, 0);
@@ -317,7 +407,7 @@ export async function createPlayer({ scene, phys, url = new URLSearchParams(loca
 
     // gait weights + time scale so the feet match the ground speed
     const w = { idle: 0, air: 0, g: gaits.map(() => 0) };
-    if (!st.grounded && (st.jumped || st.airT > 0.12)) { w.air = 1 - 0.5 * THREE.MathUtils.smoothstep(-st.vy, 0.8, 2.8); w.idle = 1 - w.air; }        // legs reach for the ground on the way down · the whole jump, not only the fast parts (at the top he used to stand or run in the air)
+    if (!st.grounded && (st.jumped || st.airT > 0.12)) w.air = 1;        // the whole flight (airPoses picks the pose)
     else if (st.speed < 0.15) { w.idle = 1; lastG = -1; }
     else {
       let gi = 0;
@@ -332,13 +422,17 @@ export async function createPlayer({ scene, phys, url = new URLSearchParams(loca
     life.update(dt, { speed: st.speed, acc, turn: dt > 0 ? Math.atan2(Math.sin(yaw - yaw0), Math.cos(yaw - yaw0)) / dt : 0, still: w.idle === 1 && !wish.lengthSq(), grounded: st.grounded, top: SPEED.sprint });
     blendTo(w, dt, w.air ? 14 : st.weights.air > 0.3 ? 12 : 8);
     mixerPose(dt);
-    muscles.spreadArms(1);
+    const stand = st.weights.idle + 0.55 * st.weights.g[0], hang = stand * (1 - life.emoteWeight);
+    muscles.spreadArms(1 - 0.55 * hang);
+    hangArms(hang);
     // relaxed hands: the clips leave the hand flat with the fingers spread like a fork; a kid walking or running holds them half
     // closed (more closed the faster he runs). Same finger curl as holding a bar, just weaker.
     relax += (THREE.MathUtils.lerp(0.35, 0.75, THREE.MathUtils.smoothstep(st.speed, 0.5, 2.6)) - relax) * (1 - Math.exp(-6 * dt));
     applyGrip(player, Math.max(relax, life.fist));
     life.pose(dt, yaw, camYaw);
     footToGround(dt, st.grounded, life.sink);
+    const flat = fx.g[0] === ch.feet.y && fx.g[1] === ch.feet.y && Math.abs(fx.shift) < 0.004;
+    plantFeet(dt, life.on && st.grounded && flat && !wat && st.speed < 0.3 && !wish.lengthSq() && life.emoteWeight === 0 && life.sink < 0.03);
   }
 
   const ROPE_CLEAR = 0.5;                  // a swimmer's middle stays this far from a lane rope (arms reach out in the stroke)
@@ -422,7 +516,7 @@ export async function createPlayer({ scene, phys, url = new URLSearchParams(loca
     // exercises: take the body over. fn(dt) poses the skeleton itself (mixer stays paused).
     lock(fn) {
       st.mode = 'locked'; st.lockedUpdate = fn; st.vel.set(0, 0, 0); footReset();
-      for (const a of [idle, air, calm, swimF, swimI, ...gaits.map(g => g.action)]) a.setEffectiveWeight(0);
+      for (const a of [idle, idleA, air, rise, leap, reach, calm, swimF, swimI, ...gaits.map(g => g.action)]) a.setEffectiveWeight(0);
       st.weights = { idle: 0, air: 0, g: gaits.map(() => 0), sf: 0, si: 0 };
     },
     stepTop: null,                        // fn(x, z, yRamp) -> visible tread top | null  (set by the game from the house)
@@ -434,7 +528,7 @@ export async function createPlayer({ scene, phys, url = new URLSearchParams(loca
       if (newYaw !== undefined) player.yaw = newYaw;
       root.position.copy(ch.feet);
       model.position.set(0, 0, 0); model.quaternion.identity();
-      idle.setEffectiveWeight(1); st.weights.idle = 1;
+      idleA.setEffectiveWeight(0); idleA.paused = false; idle.setEffectiveWeight(1); st.weights.idle = 1; st.omega = 0; st.wind = 0;
     },
     update(dt, input, camYaw) {
       if (st.mode === 'locked') { st.lockedUpdate?.(dt); return; }

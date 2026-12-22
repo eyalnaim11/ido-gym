@@ -4,10 +4,12 @@
 // Units: metres, +Y up, the house front faces +Z. Static geometry is merged per material inside each
 // module. Visible stairs have no colliders: each flight gets one invisible phys.addRamp().
 import * as THREE from 'three';
+import { castLite } from './shadowlite.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { addWind, matte, windUniforms } from './wind.js';
+import { createLawn } from './grass.js';
 
 // ------------------------------------------------------------------ layout constants
 const FL = 0.45, CEIL = 3.15, WTOP = 3.7, EAVE = 3.5, DOORH = 2.1;
@@ -366,7 +368,7 @@ class Builder {
         if (!o.noTint) { const k = 0.8 + (hash3(it.x * 3.1, it.z * 1.7, 5) * 0.35); col.setRGB(k, k, k); im.setColorAt(i, col); }
       });
       im.castShadow = o.cast !== false; im.receiveShadow = true; im.frustumCulled = false; im.userData.shared = true; im.name = this.name + ':inst:' + id;
-      this.group.add(im);
+      this.group.add(im); if (im.castShadow && part.geo.index?.count > 90000) castLite(im);
     }
   }
   light(l) { this.group.add(l); this.lights = this.lights || []; this.lights.push(l); return l; }
@@ -511,16 +513,16 @@ function tuftGeometry() {
   for (let k = 0; k < 15; k++) {
     const a = rnd() * 6.283, r = rnd() * 0.05, h = 0.07 + rnd() * 0.15, w = 0.007 + rnd() * 0.007, lean = 0.02 + rnd() * 0.07;
     const cx = Math.cos(a) * r, cz = Math.sin(a) * r, tx = Math.cos(a + 1.5708), tz = Math.sin(a + 1.5708), lx = Math.cos(a) * lean, lz = Math.sin(a) * lean, v0 = pos.length / 3;
-    for (const sg of [-1, 1]) { pos.push(cx + tx * w * sg, 0, cz + tz * w * sg); col.push(0.07, 0.15, 0.04); }
-    for (const sg of [-1, 1]) { pos.push(cx + tx * w * 0.8 * sg + lx * 0.4, h * 0.5, cz + tz * w * 0.8 * sg + lz * 0.4); col.push(0.2, 0.36, 0.09); }
-    pos.push(cx + lx, h, cz + lz); col.push(0.42, 0.58, 0.16);
+    for (const sg of [-1, 1]) { pos.push(cx + tx * w * sg, 0, cz + tz * w * sg); col.push(0.045, 0.085, 0.02); }
+    for (const sg of [-1, 1]) { pos.push(cx + tx * w * 0.8 * sg + lx * 0.4, h * 0.5, cz + tz * w * 0.8 * sg + lz * 0.4); col.push(0.12, 0.2, 0.045); }
+    pos.push(cx + lx, h, cz + lz); col.push(0.25, 0.33, 0.09);
     for (let i = 0; i < 5; i++) nor.push(0, 1, 0);
     idx.push(v0, v0 + 1, v0 + 2, v0 + 1, v0 + 3, v0 + 2, v0 + 2, v0 + 3, v0 + 4);
   }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx);
   return g;
 }
-function addGroundCover(b, G, trees, rnd, skip = null, A = false, trk5 = false) {
+function addGroundCover(b, G, trees, rnd, skip = null, A = false, trk5 = false, mown = null) {
   const TX = trk5 ? TRK5.X : TRK_X, TZ0 = trk5 ? TRK5.Z0 : TRK_Z0, TZ1 = trk5 ? TRK5.Z1 : TRK_Z1, R = (TZ0 - TZ1) / 2, zm = (TZ0 + TZ1) / 2;
   const trackD = (x, z) => (Math.abs(x) <= TX ? Math.min(Math.abs(z - TZ0), Math.abs(z - TZ1)) : Math.abs(Math.hypot(Math.abs(x) - TX, z - zm) - R));
   const clear = (x, z) => {
@@ -530,7 +532,7 @@ function addGroundCover(b, G, trees, rnd, skip = null, A = false, trk5 = false) 
     if (A && x > -21.4 && x < -8.9 && z > 5.0 && z < 12.6) return false;                // aerobic wing + its terrace
     if (A && x > -24.5 && x < -17.0 && z > 8.2 && z < 12.0) return false;                // terrace steps + the path to the pitch
     if (x > 3.7 && x < 7.1 && z > 4.2 && z < 7.9) return false;                         // porch + steps
-    if (x > 4.3 && x < 6.5 && z > 7.0 && z < 19.9) return false;                        // path
+    if (x > 4.5 && x < 6.3 && z > 7.0 && z < 19.9) return false;                        // path
     if (G && x > 0.1 && x < 2.7 && z < -6.0 && z > -8.8) return false;                  // back steps
     if (Math.hypot(x + 4, z + 13.5) < 2.4 || Math.hypot(x - 5, z + 13.5) < 2.4) return false;        // pull-up / bars spots stay bare
     if (G && trackD(x, z) < (trk5 ? 2.5 : 1.0)) return false;
@@ -540,8 +542,11 @@ function addGroundCover(b, G, trees, rnd, skip = null, A = false, trk5 = false) 
     if (skip && skip(x, z)) return false;                                              // pitch lawn / pool area
     return true;
   };
+  // the living lawn: full height on the grass, short where the football pitch is mown
+  const full = skip; const grows = (x, z) => { if (mown?.(x, z)) { skip = (a, c) => full(a, c) && !mown(a, c); const ok = clear(x, z); skip = full; return ok ? 0.4 : 0; } return clear(x, z) ? 1 : 0; };
+  const lawn = createLawn({ x0: A ? LOT_X0 : -LOT, x1: LOT, z0: -LOT, z1: LOT, grows, name: b.name }); b.group.add(lawn.mesh); b.owned.push(lawn);
   const tuft = [], flo = [], ferns = [], shrubs3 = [], shrubs4 = [], shrubs2 = [];
-  const T = (x, z, s = 1) => { if (clear(x, z) && tuft.length < 5200) tuft.push({ x, z, ry: rnd() * 6.283, s: s * (0.6 + rnd() * 0.7) }); };
+  const T = (x, z, s = 1) => { if (clear(x, z) && tuft.length < 5200) tuft.push({ x, z, ry: rnd() * 6.283, s: s * (0.38 + rnd() * 0.42) }); };
   for (let t = -19.3; t <= 19.3; t += 0.3) for (const [ax, az, nx, nz] of [[t, -LOT, 0, 1], [t, LOT, 0, -1], [A ? LOT_X0 : -LOT, t, 1, 0], [LOT, t, -1, 0]]) {
     const u = 0.1 + rnd() * 0.75; T(ax + nx * u, az + nz * u, 1.1); if (rnd() < 0.6) T(ax + nx * (u + 0.3) + (nz ? 0.2 : 0), az + nz * (u + 0.3) + (nx ? 0.2 : 0), 1.0);
   }
@@ -549,7 +554,7 @@ function addGroundCover(b, G, trees, rnd, skip = null, A = false, trk5 = false) 
   for (let t = -6.2; t <= 4.2; t += 0.4) for (const sx of [-1, 1]) T(sx * (7.4 + 0.1 + rnd() * 0.7), t, 0.9);
   for (let z = 7.4; z < 19.6; z += 0.38) { T(4.3 - 0.05 - rnd() * 0.4, z, 0.9); T(6.5 + 0.05 + rnd() * 0.4, z, 0.9); }
   for (const [tx, tz] of trees) for (let i = 0; i < 16; i++) { const a = rnd() * 6.283, r = 0.5 + rnd() * 1.1; T(tx + Math.cos(a) * r, tz + Math.sin(a) * r, 1.0); }
-  for (let i = 0; i < 1500; i++) T((rnd() * 2 - 1) * 19, (rnd() * 2 - 1) * 19, 0.9);
+  for (let i = 0; i < 260; i++) T((rnd() * 2 - 1) * 19, (rnd() * 2 - 1) * 19, 0.9);
   if (A) { for (let i = 0; i < 700; i++) T(LOT_X0 + rnd() * (LOT_X0 * -1 - LOT - 0.4) + 0.2, (rnd() * 2 - 1) * 19, 0.9); for (let t = LOT_X0; t < -LOT; t += 0.3) for (const az of [-LOT, LOT]) T(t + rnd() * 0.3, az + (az < 0 ? 1 : -1) * (0.1 + rnd() * 0.75), 1.1); }
   // ferns and low scanned shrubs along fences, house walls, porch and tree roots
   const P = (list, x, z, v) => { if (clear(x, z)) list.push({ x, z, ry: rnd() * 6.283, s: v, v: Math.floor(rnd() * 4) % 2 }); };      // two variants per plant type (draw calls)
@@ -826,7 +831,7 @@ function modLot(S, o2 = {}) {
   const X0 = A ? LOT_X0 : -LOT;                            // west fence line
   const T = { a: [], b: [], na: [], far: [], lan: [] };
   const b = new Builder(S, EST ? 'lot6' : o2.trk5 ? 'lot5' : A ? 'lot4' : PL ? 'lot3' : G ? 'lot2' : 'lot');
-  b.mat('grass', { tex: 'leafy_grass', tile: 3.2, color: 0xb9dc8e, vcol: true, cast: false, normal: 1.2, env: 'ext' });
+  b.mat('grass', { tex: 'leafy_grass', tile: 3.2, color: 0x7fa85a, vcol: true, cast: false, normal: 1.2, env: 'ext' });
   matte(b.mats.grass);
   b.mat('grassFar', { tex: 'leafy_grass', tile: 7, color: 0x9aa868, cast: false, normal: 0.6 });
   b.mat('bark', { tex: 'bark_brown_02', tile: [1.1, 1.1], color: 0xd8cbb6, env: 'ext' });
@@ -926,7 +931,9 @@ function modLot(S, o2 = {}) {
   // stone path + paved apron at the steps
   b.box('pavers', DX, 0, 13.5, 1.6, 0.03, 12.5);
   b.box('pavers', DX, 0, 7.55, 2.2, 0.03, 0.8);
-  for (const [x, z, w] of [[3.2, 10.5, 0.7], [7.6, 12.5, 0.6], [3.4, 15.2, 0.65], [7.5, 9.2, 0.7]]) b.box('pavers', x, 0, z, w, 0.03, w * 0.85, { ry: x });
+  b.mat('iron', { color: 0x1b1c1e, metal: 0.2, rough: 0.55 });
+  // black garden lanterns on slim posts along the path (stage 6 has its own bollards)
+  if (!EST) for (const [x, z] of [[4.05, 9.4], [6.75, 12.6], [4.05, 15.8]]) { b.box('iron', x, 0, z, 0.2, 0.05, 0.2, { r: 0.01 }); b.cyl('iron', x, 0.05, z, 0.028, 0.036, 1.3, 12); T.lan.push({ x, y: 1.35, z, s: 0.5 }); b.col(x, 0, z, 0.16, 1.6, 0.16, 'post'); }
 
   // trees and bushes
   if (!A) addTree(b, T, -12.5, 11, 1.1, 21); addTree(b, T, 13.8, 13.5, 1.25, 22);
@@ -963,7 +970,7 @@ function modLot(S, o2 = {}) {
   if (PL) skipFns.push((x, z) => x > PD.x0 - 0.2 && x < PD.x1 + 0.2 && z > PD.z0 - 0.2 && z < PD.z1 + 0.2);
   if (PL) skipFns.push((x, z) => x > LOT - 0.95 || x < X0 + 0.95 || Math.abs(z) > LOT - 0.95);          // the hedge band
   if (EST) skipFns.push((x, z) => x > 2.9 && x < 7.9 && z > 12.5);                                         // the driveway
-  addGroundCover(b, G, A ? [[13.8, 13.5], EST ? [17.6, 13.2] : [17.0, 10.0], [-13.5, 16.8], ...(EST ? [[-6.5, 14.2], [-2.8, 16.8], [-17.0, 15.2], [11.6, 17.4]] : [])] : G ? [[-12.5, 11], [13.8, 13.5], ...(PL ? [] : [[14.2, -2.5]]), [17.0, 10.0], [PL ? -16.9 : -18.2, 12.5]] : [[-12.5, 11], [13.8, 13.5], [-13.8, -11], [12.8, -12.5], [-14.5, 1.5], [14.2, -2.5]], rnd, (x, z) => skipFns.some((f) => f(x, z)), A, !!o2.trk5);
+  addGroundCover(b, G, A ? [[13.8, 13.5], EST ? [17.6, 13.2] : [17.0, 10.0], [-13.5, 16.8], ...(EST ? [[-6.5, 14.2], [-2.8, 16.8], [-17.0, 15.2], [11.6, 17.4]] : [])] : G ? [[-12.5, 11], [13.8, 13.5], ...(PL ? [] : [[14.2, -2.5]]), [17.0, 10.0], [PL ? -16.9 : -18.2, 12.5]] : [[-12.5, 11], [13.8, 13.5], [-13.8, -11], [12.8, -12.5], [-14.5, 1.5], [14.2, -2.5]], rnd, (x, z) => skipFns.some((f) => f(x, z)), A, !!o2.trk5, PITCH ? skipFns[0] : null);
   // ---- stage 6 estate: gate with stone wings + name plates, driveway, garden bollards, stone facade base, 4 pitch floodlights, a small stand
   let setNightFn = null;
   if (EST) {
@@ -1044,6 +1051,7 @@ function modLot(S, o2 = {}) {
     group: b.group, colliders: b.colliders, obstacles: b.obstacles, walls: b.walls, pitch, cones,
     slots: A ? { penalty: { pos: V3(PITCH4.cx, 0, PITCH4.z1 - 7), rotY: 0, size: [1.2, 1.2] }, cones: cSlot } : G ? { penalty: { pos: V3(-3.5, 0, 11.9), rotY: 0, size: [1.2, 1.2] }, cones: cSlot } : {},
     navPoints: nav, setNight: setNightFn || undefined,
+    lamps: T.lan.filter((l) => Math.abs(l.z) <= LOT + 0.5 && l.y < 4).map((l) => V3(l.x, l.y + 0.3 * l.s + 0.12, l.z)),
     rooms: [{ id: 'lot1', name: 'החצר הקדמית', box: new THREE.Box3(V3(-LOT, 0, EZ1), V3(LOT, 4, LOT)) }, ...(A ? [{ id: 'pitch4', name: 'מגרש הכדורגל', box: new THREE.Box3(V3(X0, -1, -LOT), V3(-LOT, 8, LOT)) }] : [])],
     dispose() { b.dispose(); },
   };
@@ -1063,7 +1071,7 @@ function modShell(S, o2 = {}) {
   b.mat('wallBedroom', { tex: 'painted_plaster_wall', noMap: true, tile: 2.4, color: 0xc4d3e6, env: 'int', normal: 0.6, noRough: true, rough: 0.93 });
   b.mat('trim', { color: 0xf3f0e8, rough: 0.72, env: 'int' });
   b.mat('glass', { color: 0xcfe2ee, rough: 0.05, transparent: true, opacity: 0.16, cast: false });
-  b.mat('fRubber', { tex: 'rubber_tiles', noMap: true, tile: [1.6, 1.6], color: 0x4a4e55, env: 'int', normal: 0.8, noRough: true, rough: 0.9 });
+  b.mat('fRubber', { tex: 'rubber_tiles', noMap: true, tile: [1.6, 1.6], color: 0x3b3c3f, env: 'int', normal: 1.0, noRough: true, rough: 0.82 });
   b.mat('fWood', { tex: 'herringbone_parquet', tile: [1.8, 1.8], color: 0xffffff, env: 'int', cast: false, noRough: true, rough: 0.62 });
   b.mat('fTile', { tex: 'marble_01', tile: [1.8, 1.8], color: 0xfff6e6, env: 'int', cast: false, noRough: true, rough: 0.5 });
   b.mat('fBed', { tex: 'laminate_floor_02', tile: [1.8, 1.8], color: 0xffffff, env: 'int', cast: false, noRough: true, rough: 0.64 });
@@ -1225,6 +1233,7 @@ function modShell(S, o2 = {}) {
   const rooms = [];
   return {
     group: b.group, colliders: b.colliders, obstacles: b.obstacles, walls: b.walls, steps: b.steps, slots: {}, rooms,
+    lamps: [V3(6.75, 1.95, EZ1 + 0.4), ...(G ? [V3(1.9, 1.95, EZ0 - 0.4)] : [])],
     navPoints: G ? [order(20, DX, FL, 5.6), order(21, DX, FL, 3.3), order(76.1, BDX, FL, -4.6), order(76.2, BDX, FL, -6.7), order(76.3, BDX, 0, -8.7)]
       : [order(20, DX, FL, 5.6), order(21, DX, FL, 3.3), order(78, DX, FL, 5.6), order(79, DX, 0, 8.4)],
     dispose() { b.dispose(); r.dispose(); },
@@ -1845,7 +1854,7 @@ function modGym(S, o2 = {}) {
   b.mat('plinth', { tex: 'brushed_concrete_03', tile: 1.6, color: 0xc7c0b5 });
   b.mat('wallGym', { tex: 'painted_plaster_wall', noMap: true, tile: 2.4, color: 0xe1e5e9, env: 'int', normal: 0.6, noRough: true, rough: 0.93 });
   b.mat('glass', { color: 0xcfe2ee, rough: 0.05, transparent: true, opacity: 0.16, cast: false });
-  b.mat('fRubber', { tex: 'rubber_tiles', noMap: true, tile: [1.6, 1.6], color: 0x4a4e55, env: 'int', normal: 0.8, noRough: true, rough: 0.9 });
+  b.mat('fRubber', { tex: 'rubber_tiles', noMap: true, tile: [1.6, 1.6], color: 0x3b3c3f, env: 'int', normal: 1.0, noRough: true, rough: 0.82 });
   b.mat('gymPanel', { tex: 'rubber_tiles', noMap: true, tile: [0.8, 0.8], color: 0x2a2d33, env: 'int', normal: 0.6 });
   b.mat('gymStripe', { color: 0xff7a1a, rough: 0.6, env: 'int' });
   b.mat('gymPosters', { map: S.gymPosterTex, rough: 0.5, env: 'int', cast: false });
@@ -1857,7 +1866,7 @@ function modGym(S, o2 = {}) {
   b.mat('ballOrange', { color: 0xe8731a, rough: 0.5, env: 'int' });
   b.mat('fanBlade', { color: 0x2d3036, metal: 0.5, rough: 0.5, env: 'int' });
   r.mats.plasterExt = b.mats.plasterExt;
-  r.mat('ceiling', { tex: 'white_plaster_02', noMap: true, tile: [3, 3], color: 0xf4f1ea, env: 'int', normal: 0.4, noRough: true, rough: 0.95 });
+  r.mat('ceiling', { tex: 'white_plaster_02', noMap: true, tile: [3, 3], color: 0x6b6a68, env: 'int', normal: 0.4, noRough: true, rough: 0.95 });
   r.mat('roofFlat', { tex: 'brushed_concrete_03', tile: 2.2, color: 0x6b6a68 });
   r.mat('plinth', { tex: 'brushed_concrete_03', tile: 1.6, color: 0xc7c0b5 });
   let skyMat = null;
@@ -2060,7 +2069,7 @@ function modGym(S, o2 = {}) {
     for (const x of [-16.0, -13.6, -11.2]) for (const z of [6.4, 9.6]) b.cyl('lampGlow', x, CEIL - 0.03, z, 0.1, 0.1, 0.03, 16);
     gymLights.splice(1, 0, [-14.6, 7.4, 36], [-11.4, 9.4, 30]);
   }
-  for (const [x, z, I] of gymLights) { const l = new THREE.PointLight(0xfff0dd, I * 2.0, 22, 2); l.position.set(x, CEIL - 0.45, z); b.light(l); }
+  for (const [x, z, I] of gymLights) { const l = new THREE.PointLight(0xffe8cc, I * 1.5, 22, 1.8); l.position.set(x, CEIL - 1.05, z); b.light(l); }
 
   b.finish(); r.finish(); r.group.name = 'roof'; b.group.add(r.group);
   // fan blades (added after finish so they stay a separate mesh)
@@ -2818,10 +2827,10 @@ export async function createHouse({ scene, phys, renderer, quality, contactShado
     spawn: { pos: V3(DX, 0, 12.0), rotY: Math.PI },
   };
   const agg = () => {
-    house.slots = {}; house.rooms = []; house.obstacles = []; house.walls = []; house.track = []; house.photoSpots = []; house.trophySpots = []; house.pitch = null; house.cones = null; house.water = []; house.steps = []; const nav = [];
+    house.slots = {}; house.rooms = []; house.obstacles = []; house.walls = []; house.track = []; house.photoSpots = []; house.trophySpots = []; house.pitch = null; house.cones = null; house.water = []; house.steps = []; house.lamps = []; const nav = [];
     for (const m of built.values()) {
       Object.assign(house.slots, m.slots); house.rooms.push(...(m.rooms || [])); house.obstacles.push(...(m.obstacles || [])); house.walls.push(...(m.walls || []));
-      nav.push(...(m.navPoints || [])); if (m.track) house.track = m.track; if (m.photoSpots) house.photoSpots.push(...m.photoSpots); if (m.trophySpots) house.trophySpots.push(...m.trophySpots); if (m.pitch) house.pitch = m.pitch; if (m.cones) house.cones = m.cones; if (m.water) house.water.push(...m.water); if (m.steps) house.steps.push(...m.steps);
+      nav.push(...(m.navPoints || [])); if (m.track) house.track = m.track; if (m.photoSpots) house.photoSpots.push(...m.photoSpots); if (m.trophySpots) house.trophySpots.push(...m.trophySpots); if (m.pitch) house.pitch = m.pitch; if (m.cones) house.cones = m.cones; if (m.water) house.water.push(...m.water); if (m.steps) house.steps.push(...m.steps); if (m.lamps) house.lamps.push(...m.lamps);
     }
     house.navPoints = nav.sort((a, c) => a.order - c.order);
   };

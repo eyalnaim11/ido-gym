@@ -147,7 +147,7 @@ export function createEnvironment({ scene, renderer, quality }) {
     const elev = Math.asin(d.y);
     // warm and weaker near the horizon, off at night
     const k = THREE.MathUtils.smoothstep(elev, -0.02, 0.22);
-    sun.intensity = 3.4 * k;
+    sun.intensity = 4.1 * k;
     sun.color.setRGB(1.0, THREE.MathUtils.lerp(0.62, 0.95, Math.min(1, elev / 0.7)), THREE.MathUtils.lerp(0.4, 0.86, Math.min(1, elev / 0.8)));
     sun.position.copy(d).multiplyScalar(90);
     sun.visible = k > 0.001;
@@ -168,8 +168,8 @@ export function createEnvironment({ scene, renderer, quality }) {
     envRT = pmrem.fromCubemap(cubeRT.texture);
     scene.background = cubeRT.texture;
     scene.environment = envRT.texture;
-    scene.environmentIntensity = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.12, 1.0, nightK), 1.0, k);
-    const fogC = new THREE.Color().setRGB(0.72, 0.8, 0.88).multiplyScalar(THREE.MathUtils.lerp(0.06, 1, k));
+    scene.environmentIntensity = THREE.MathUtils.lerp(THREE.MathUtils.lerp(1.6, 1.0, nightK), 0.74, k);      // dusk: the sky is still bright and lights the ground (it was 0.12: a black garden under a glowing sky)
+    const fogC = new THREE.Color().setRGB(0.72, 0.8, 0.88).multiplyScalar(THREE.MathUtils.lerp(0.22, 1, k));
     if (dayK > 0) fogC.lerp(horizon.clone().multiplyScalar(0.85), dayK);
     if (nightK > 0) fogC.lerp(new THREE.Color(0.040, 0.062, 0.115), nightK);
     scene.fog.color.copy(fogC);

@@ -11,7 +11,12 @@ import { music } from './music.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { FilmPass, createEye } from './post.js';
+import { createLamps } from './lamps.js';
+import { moveLawn } from './grass.js';
+import { useLiteShadows } from './shadowlite.js';
+import { createGardenLife } from './gardenlife.js';
+import { createTitle, loadingTips } from './title.js';
 
 const params = new URLSearchParams(location.search);
 const T0 = performance.now();
@@ -22,7 +27,7 @@ const PHASES = { 'טוען פיזיקה…': [0, 6], 'בונה את הבית…'
 let loadMsg = 'טוען…', loadPct = 0, phase = [0, 6], base = 0, lastDone = 0, lastTotal = 0;
 const showLoad = () => {
   const el = document.getElementById('loading-msg'); if (el) el.textContent = loadMsg + '  ' + '\u2066' + loadPct + '%\u2069';
-  const bar = document.querySelector('#loading .bar'); if (bar) { bar.classList.add('det'); bar.querySelector('i').style.width = loadPct + '%'; }
+  const bar = document.querySelector('#loading .bar'); if (bar) { bar.querySelector('i').style.width = loadPct + '%'; }
 };
 const setPct = p => { p = Math.round(p); if (p > loadPct) { loadPct = Math.min(99, p); showLoad(); } };
 const status = msg => { loadMsg = msg; phase = PHASES[msg] || phase; base = lastDone; setPct(phase[0]); showLoad(); };
@@ -32,6 +37,7 @@ THREE.DefaultLoadingManager.onProgress = (url, done, total) => {
   setPct(phase[0] + (phase[1] - phase[0]) * Math.min(0.95, f));
 };
 
+loadingTips();
 const canvas = document.getElementById('game');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: params.has('test') });
 renderer.setPixelRatio(Math.min(devicePixelRatio, quality.pixelRatio));
@@ -41,6 +47,7 @@ renderer.toneMappingExposure = 1;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = quality.shadows;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+if (params.get('lite') !== '0') useLiteShadows(renderer);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.05, 400);
@@ -125,26 +132,22 @@ window.__game = game;
 status('מכין את המכונות…');
 await setupGame(game);
 
-// start overlay: one click = pointer lock + audio allowed
-const overlay = document.getElementById('start');
-document.getElementById('loading').style.display = 'none';
-if (overlay && !params.has('test')) {
-  overlay.style.display = 'flex';
-  overlay.addEventListener('click', () => {
-    overlay.style.display = 'none'; input.requestLock();
-    if (!game.welcomed) {
-      game.welcomed = true;
-      const back = (game.save?.playSeconds || 0) > 60;
-      setTimeout(() => game.coach?.say(back ? 'welcome_back' : 'welcome'), 600);
-      if (!game.save?.tutorialDone) setTimeout(() => game.tutorial?.start(), 5200);   // after "welcome to your gym"
-    }
-  });
-}
-canvas.addEventListener('click', () => { if (!game.exercise) input.requestLock(); });
+// the title screen (title.js); its "start" click = pointer lock + audio allowed
+const title = createTitle(game, { onStart() {
+  input.requestLock(); if (game.welcomed) return; game.welcomed = true;
+  const back = (game.save?.playSeconds || 0) > 60;
+  setTimeout(() => game.coach?.say(back ? 'welcome_back' : 'welcome'), 600);
+  if (!game.save?.tutorialDone) setTimeout(() => game.tutorial?.start(), 5200);   // after "welcome to your gym"
+} });
+game.title = title;
+const loadingEl = document.getElementById('loading');
+if (params.has('test')) loadingEl.style.display = 'none'; else { loadingEl.classList.add('out'); setTimeout(() => { loadingEl.style.display = 'none'; }, 950); }
+if (!params.has('test') || params.has('title')) title.open();
+canvas.addEventListener('click', () => { if (!game.exercise && !game.titleOn) input.requestLock(); });
 
 // Post: ambient occlusion (contact shadows in corners, under furniture, between arm and body).
 // Off on 'low' or with ?post=0.
-let composer = null;
+let composer = null, aoPass = null, film = null;
 if (quality.level !== 'low' && params.get('post') !== '0') {
   const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
   composer = new EffectComposer(renderer, rt);
@@ -181,8 +184,13 @@ if (quality.level !== 'low' && params.get('post') !== '0') {
     ao.blendMaterial.needsUpdate = true;
     game.aoMask = maskRT;
   }
+  // leaves, grass blades and flowers are left out of the AO's own depth pass: thousands of tiny cards gave it only noise and cost it a second
+  // drawing of a million triangles
+  const LEAFY = /tufts|leaves|flower|fern|shrub|tree_olive_far|:blades/, seeAll = ao.overrideVisibility.bind(ao);
+  ao.overrideVisibility = () => { seeAll(); scene.traverse(o => { if (o.isMesh && (o.userData.leafy ??= LEAFY.test(o.name) || LEAFY.test(o.material?.name || ''))) o.visible = false; }); };
+  aoPass = ao;
   composer.addPass(ao);
-  composer.addPass(new OutputPass());
+  composer.addPass(film = new FilmPass());
   composer.setPixelRatio(renderer.getPixelRatio());
   composer.setSize(innerWidth, innerHeight);
   addEventListener('resize', () => composer.setSize(innerWidth, innerHeight));
@@ -190,7 +198,11 @@ if (quality.level !== 'low' && params.get('post') !== '0') {
 // live mirrors (high only): ?mirror=0 = the old still ones
 const mirrors = quality.level === 'high' && house && params.get('mirror') !== '0' ? createMirrors({ scene, camera, renderer, house, phys, player }) : null;
 game.mirrors = mirrors;
-const render = () => { mirrors?.render(); if (composer) composer.render(); else renderer.render(scene, camera); };
+const eye = house ? createEye({ renderer, camera, house, film }) : null;
+game.lamps = null; game.film = film; game.eye = eye; game.ao = aoPass;
+const lamps = game.lamps = house ? createLamps({ scene, house, player, camera }) : null;
+const garden = game.garden = house ? createGardenLife({ scene, phys, player }) : null;
+const render = () => { camera.updateMatrixWorld(); moveLawn(camera, player.root.position); mirrors?.render(); if (composer) composer.render(); else renderer.render(scene, camera); };
 game.render = render;
 
 let last = performance.now();
@@ -201,7 +213,7 @@ let errShown = 0;
 // (Before 22 Dec one freeze lowered the picture for good.) A level he picked himself in the Esc menu is never touched.
 const STEPS = [
   () => { if (!mirrors) return false; mirrors.on = false; return 'live mirrors off'; },
-  () => { if (!composer) return false; composer = null; house?.setContactShadows?.(true); return 'AO off'; },
+  () => { if (!aoPass?.enabled) return false; aoPass.enabled = false; house?.setContactShadows?.(true); return 'AO off'; },
   () => { renderer.setPixelRatio(Math.max(0.75, renderer.getPixelRatio() * 0.8)); renderer.setSize(innerWidth, innerHeight); return 'lower resolution'; },
 ];
 // off = bit per step. The mirrors only go when they were really being drawn while it was slow (outside they cost nothing).
@@ -241,13 +253,14 @@ function frame(now) {
 const NO_KEYS = {};                       // while the new house is shown he stands still
 function step(dt) {
   game.time += dt; game.frames++;
-  const inp = input.take();
+  const inp = input.take(); game.wheel?.take(inp);
   if (game.paused) return;
-  player.update(dt, rig.cine && game.revealing ? NO_KEYS : input.st, rig.moveYaw);
+  title.update(dt);
+  player.update(dt, (rig.cine && game.revealing) || game.titleOn ? NO_KEYS : input.st, rig.moveYaw);
   phys.step(dt);
   rig.update(dt, inp);
   house?.update?.(dt, game.time);
-  env?.update?.(dt);
+  env?.update?.(dt); eye?.update(dt, game.night || 0); game.indoorLight?.(dt, eye?.inside); lamps?.update(dt, game.night || 0, eye?.inside); garden?.update(dt, game.night || 0, eye?.inside);
   game.onStep?.(dt, inp);
 }
 game.step = step;

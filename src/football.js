@@ -602,7 +602,7 @@ export async function createPenalty({ player, scene, phys, slot, goal, drawGoal 
 }
 
 // ---------------------------------------------------------------- cones: zig-zag dribble against the clock
-const coneGeo = new THREE.LatheGeometry([[0.001, 0.23], [0.025, 0.23], [0.075, 0.03], [0.13, 0.025], [0.13, 0], [0.001, 0]].map(([x, y]) => new THREE.Vector2(x, y)), 32);
+const coneGeo = new THREE.LatheGeometry([[0.001, 0.23], [0.025, 0.23], [0.075, 0.03], [0.13, 0.025], [0.13, 0], [0.001, 0]].map(([x, y]) => new THREE.Vector2(x, y)), 32).translate(0, 0.012, 0);
 const coneMat = new THREE.MeshPhysicalMaterial({ color: 0xff6a13, roughness: 0.45, clearcoat: 0.3 });
 
 export function createCones({ player, scene, phys, slot, cones, area }) {

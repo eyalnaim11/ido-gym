@@ -14,13 +14,15 @@ const EMOTES = {
   jump: { clip: 'Victory', fade: 0.2, fist: 0.45 },
   cheer: { clip: 'Cheering_Two_Hands', fade: 0.25, fist: 0.4, loops: 2 },
   flex: { clip: 'Biceps_Pose', fade: 0.35, fist: 1 },
+  wave: { clip: 'Greeting', fade: 0.35 }, clap: { clip: 'Clapping', fade: 0.25, loops: 2 }, dance: { clip: 'Dance_Simple', fade: 0.25, loops: 4 }, dab: { clip: 'Dab', fade: 0.2 },
+  pumpdance: { clip: 'Dance_Arm_Pump', fade: 0.25, fist: 0.6, loops: 3 }, kick: { clip: 'Kick_Side', fade: 0.18, fist: 0.8 }, flip: { clip: 'Backflip', fade: 0.12, fist: 0.5 },
 };
 
 export function createBodyLife({ root, scaler, bones, clips, mixer }) {
   const q = new THREE.Quaternion(), ax = new THREE.Vector3(), side = new THREE.Vector3(), rnd = Math.random;
   let breath = 0, tired = 0, leanR = 0, leanP = 0, headY = 0, headP = 0, dip = 0, dipV = 0, stillT = 0, nextIdle = 7 + rnd() * 4, lastIdle = 'arms';
   let em = null;                 // { a, def, w, t, out, auto }
-  let glanceT = 0, glance = 0;
+  let brakeT = 0, glanceT = 0, glance = 0;
   const api = {
     on: !new URLSearchParams(location.search).has('nolife'),
     lookPitch: 0,                // the camera rig writes how far up / down the player looks
@@ -29,7 +31,10 @@ export function createBodyLife({ root, scaler, bones, clips, mixer }) {
     get emote() { return em && !em.out ? em.name : null; },
     get fist() { return em ? (em.def.fist || 0) * em.w : 0; },
     weigh(w) { em?.a.setEffectiveWeight(w); },
-    reset() { dip = dipV = leanR = leanP = headY = headP = 0; stop(true); },
+    reset() { dip = dipV = brakeT = leanR = leanP = headY = headP = 0; stop(true); },
+    crouch(k) { dipV = Math.max(dipV, 1.9 * k); },          // bending the knees for a jump
+    pushOff() { dip = Math.min(dip, 0.03); dipV = Math.min(dipV, 0); },
+    brake(dt) { brakeT = Math.min(1, brakeT + dt * 9); },      // digging the heels in before turning back
     land(v, speed) { dipV = Math.max(dipV, clamp(v, 0, 7) * (speed > 1 ? 0.62 : 0.95)); },
     // play a one-off move; it ends by itself, or as soon as he starts to walk. Returns its length in seconds (0 = no such clip)
     play(name, auto = false) {
@@ -58,7 +63,8 @@ export function createBodyLife({ root, scaler, bones, clips, mixer }) {
       const run = smooth(s.speed, 0.8, 3) * (s.grounded ? 1 : 0.4);
       const k = 1 - Math.exp(-7 * dt);
       leanR += (clamp(-s.turn * s.speed * 0.016, -0.17, 0.17) * run - leanR) * k;
-      leanP += (clamp(s.acc * 0.011, -0.1, 0.1) + 0.05 * smooth(s.speed, 3, s.top) - leanP) * k;
+      leanP += (clamp(s.acc * 0.011, -0.1, 0.1) + 0.05 * smooth(s.speed, 3, s.top) - 0.13 * brakeT - leanP) * k;
+      brakeT = Math.max(0, brakeT - dt * 4);
       // the landing: a damped spring in the knees
       const n = Math.max(1, Math.ceil(dt / 0.008)), h = dt / n;
       for (let i = 0; i < n; i++) { dipV += (-170 * dip - 21 * dipV) * h; dip += dipV * h; }
