@@ -12,6 +12,7 @@ const buildMuscles = new URLSearchParams(location.search).get('musc') === 'old' 
 import { setupOutfit } from './outfit.js';
 import { solveTwoBone, rotateWorld } from './cardio.js';
 import { applyGrip } from './exercise.js';
+import { createBodyLife } from './bodylife.js';
 
 export const IDO_HEIGHT = 1.35;
 const GLB_HEIGHT = 1.902;
@@ -66,7 +67,7 @@ export async function createPlayer({ scene, phys, url = new URLSearchParams(loca
   const clips = Object.fromEntries(gltf.animations.map(c => [c.name, c]));
   if (clips.Run_09_01) { clips.Run_sprint = clips.Run_09_01.clone(); clips.Run_sprint.name = 'Run_sprint'; }
   else { clips.Run_09_01 = clips.Jog; clips.Run_sprint = clips.Sprint; }
-  for (const name of ['Idle_A', 'Walk', 'Jog', 'Sprint', 'Jump_Start', 'Jump_air', 'Jump_Land', 'Swim_Fwd', 'Swim_Idle', 'Consume', 'Consume_Item']) {
+  for (const name of ['Idle_ShakeOff', 'Idle_FoldArms', 'Victory', 'Victory_Fist_Pump', 'Cheering_Two_Hands', 'Idle_A', 'Walk', 'Jog', 'Sprint', 'Jump_Start', 'Jump_air', 'Jump_Land', 'Swim_Fwd', 'Swim_Idle', 'Consume', 'Consume_Item']) {
     const c = clips[name]; if (!c) continue;
     for (const t of c.tracks) if (t.name.endsWith('Hips.position')) {
       const v = t.values, x0 = v[0], z0 = v[2];
@@ -84,6 +85,8 @@ export async function createPlayer({ scene, phys, url = new URLSearchParams(loca
     mixer.update(dt);
     for (let i = 0; i < boneList.length; i++) { cacheQ[i].copy(boneList[i].quaternion); cacheP[i].copy(boneList[i].position); }
   }
+  // the double-biceps pose (F) is real mocap from the exercise pack; loaded after the start, nothing waits for it
+  fetch('./assets/anim/Biceps_Pose.json').then(r => r.json()).then(j => { clips.Biceps_Pose = THREE.AnimationClip.parse(j); }).catch(() => {});
   const act = name => {
     const a = mixer.clipAction(clips[name]);
     a.enabled = true; a.setEffectiveWeight(0); a.play();
@@ -145,7 +148,8 @@ export async function createPlayer({ scene, phys, url = new URLSearchParams(loca
     if (STAIR.test(hit.tag)) return player.stepTop?.(p.x, p.z, y) ?? y;
     return FLAT.test(hit.tag) ? y : base;
   }
-  function footToGround(dt, active) {
+  // sink = how far the pelvis drops with the feet kept where they are (landing after a jump: the knees take it)
+  function footToGround(dt, active, sink = 0) {
     const base = ch.feet.y;
     let target = 0;
     if (active && fx.on) {
@@ -175,23 +179,26 @@ export async function createPlayer({ scene, phys, url = new URLSearchParams(loca
     }
     fx.shift += (target - fx.shift) * (1 - Math.exp(-18 * dt));
     if (Math.abs(fx.shift) < 1e-4 && target === 0) fx.shift = 0;
-    scaler.position.y = fx.shift;
+    scaler.position.y = fx.shift - sink;
     root.updateMatrixWorld(true);
     for (let i = 0; i < 2; i++) {
       const L = legs[i];
       const want = active && fx.on ? THREE.MathUtils.clamp(fx.g[i] - (base + fx.shift), -0.2, 0.2) : 0;
       L.off += (want - L.off) * (1 - Math.exp(-(want > L.off ? 60 : 40) * dt));      // up fast (never into a tread), down a bit softer
       if (Math.abs(L.off) < 5e-4 && want === 0) L.off = 0;
-      if (L.off === 0) continue;
+      if (L.off === 0 && sink === 0) continue;
       L.foot.getWorldQuaternion(fq);                                  // the foot keeps its orientation (level on the tread)
-      L.foot.getWorldPosition(pt); pt.y += L.off;
+      L.foot.getWorldPosition(pt); pt.y += L.off + sink;
       L.knee.getWorldPosition(pole);
+      if (sink > 0) { pole.x += Math.sin(yaw) * 0.25; pole.z += Math.cos(yaw) * 0.25; }     // knees forward, not sideways
       solveTwoBone(L.up, L.knee, L.foot, pt, pole);
       rotateWorld(L.foot, fq2.copy(fq).multiply(L.foot.getWorldQuaternion(new THREE.Quaternion()).invert()));
     }
     root.updateMatrixWorld(true);
   }
-  function footReset() { fx.shift = 0; legs.forEach(l => { l.off = 0; }); scaler.position.y = 0; }
+  function footReset() { fx.shift = 0; legs.forEach(l => { l.off = 0; }); scaler.position.y = 0; scaler.rotation.set(0, 0, 0); life.reset(); }
+
+  const life = createBodyLife({ root, scaler, bones, clips, mixer });
 
   function blendTo(target, dt, rate = 8) {
     const k = 1 - Math.exp(-rate * dt);
@@ -201,11 +208,26 @@ export async function createPlayer({ scene, phys, url = new URLSearchParams(loca
     st.weights.sf += ((target.sf || 0) - st.weights.sf) * k;
     st.weights.si += ((target.si || 0) - st.weights.si) * k;
     swimF.setEffectiveWeight(st.weights.sf); swimI.setEffectiveWeight(st.weights.si);
-    idle.setEffectiveWeight(st.weights.idle);
+    const em = life.emoteWeight;                    // a one-off move (shaking off the arms, a fist pump) takes over the idle's share
+    idle.setEffectiveWeight(st.weights.idle * (1 - em)); life.weigh(st.weights.idle * em);
     air.setEffectiveWeight(st.weights.air);
     let cw = 0;
     gaits.forEach((g, i) => { const c = g.calm || 0; g.action.setEffectiveWeight(st.weights.g[i] * (1 - c)); cw += st.weights.g[i] * c; });
     calm.setEffectiveWeight(cw);
+  }
+
+  // The feet of two gaits must agree while one fades into the other, or the legs cross and slide for a moment. Where a foot lands in each
+  // clip (same table as sfx.js): walk 0.26 / 0.8, run 0.1 / 0.565; the sprint is the same clip as the run, so it takes over its exact phase.
+  const LAND = [[0.26, 0.8], [0.1, 0.565], [0.1, 0.565]];
+  let lastG = -1;
+  function syncGait(gi) {
+    if (gi === lastG) { if (gi && st.weights.g[3 - gi] > 0.01) gaits[3 - gi].action.time = gaits[gi].action.time; return; }
+    const from = lastG; lastG = gi;
+    if (from < 0 || st.weights.g[from] < 0.15 || st.weights.g[gi] > 0.3) return;
+    const A = gaits[from].action, B = gaits[gi].action, [a0, a1] = LAND[from], [b0, b1] = LAND[gi];
+    const ph = A.time / A.getClip().duration, u = ph >= a0 && ph < a1 ? (ph - a0) / (a1 - a0) : 1 + ((ph - a1 + 1) % 1) / (1 - a1 + a0);     // 0..1 left step, 1..2 right step
+    const q = u < 1 ? b0 + u * (b1 - b0) : (b1 + (u - 1) * (1 - b1 + b0)) % 1;
+    B.time = q * B.getClip().duration;
   }
 
   function updateFree(dt, input, camYaw) {
@@ -258,9 +280,10 @@ export async function createPlayer({ scene, phys, url = new URLSearchParams(loca
     // gravity + jump
     if (st.grounded) {
       st.vy = 0;                          // snap-to-ground keeps him down (a constant push made Rapier drop whole frames)
-      if (input.jump) { st.vy = JUMP_V; st.grounded = false; input.jump = false; }
+      if (input.jump) { st.vy = JUMP_V; st.grounded = false; st.jumped = true; input.jump = false; }
     } else st.vy -= GRAVITY * dt;
 
+    const fall = st.vy, yaw0 = st.yaw0 ?? yaw; st.yaw0 = yaw;
     const res = ch.move(st.vel.x * dt, st.vy * dt, st.vel.z * dt);
     // blocked by a wall: drop the blocked part of the velocity (no running in place into it)
     let wallHit = false;
@@ -275,10 +298,18 @@ export async function createPlayer({ scene, phys, url = new URLSearchParams(loca
         st.vel.x = res.moved.x / dt * 0.5 + st.vel.x * 0.5 * k; st.vel.z = res.moved.z / dt * 0.5 + st.vel.z * 0.5 * k;
       }
     }
+    // Rapier's snap-to-ground sometimes pulls the capsule THROUGH the floor by up to one step height (22 Dec: sprinting on flat ground, he
+    // sank to his knees for a second). The feet are never below the surface under their middle: put him back on it.
+    if (res.grounded && st.vy <= 0) {
+      const t = phys.castRay(pa.set(ch.feet.x, ch.feet.y + 0.6, ch.feet.z), DOWN, 0.57, ch.collider);
+      if (t != null && t > 0.2) ch.teleport(ch.feet.x, ch.feet.y + 0.6 - t + 0.012, ch.feet.z);
+    }
     const wasGrounded = st.grounded;
     st.grounded = res.grounded && st.vy <= 0;
     if (!st.grounded && wasGrounded && st.vy < 0) st.vy = 0;     // walked off an edge: start falling from 0
     if (st.vy > 0 && res.moved.y < st.vy * dt * 0.5) st.vy = 0;   // head bump
+    st.airT = st.grounded ? 0 : (st.airT || 0) + dt;
+    if (st.grounded) { if (!wasGrounded && fall < -1.2) life.land(-fall, st.speed); st.jumped = false; }
 
     root.position.copy(ch.feet);
     root.rotation.set(0, yaw, 0);
@@ -286,24 +317,28 @@ export async function createPlayer({ scene, phys, url = new URLSearchParams(loca
 
     // gait weights + time scale so the feet match the ground speed
     const w = { idle: 0, air: 0, g: gaits.map(() => 0) };
-    if (!st.grounded && st.vy < -1.5 || st.vy > 0.5) w.air = 1;
-    else if (st.speed < 0.15) w.idle = 1;
+    if (!st.grounded && (st.jumped || st.airT > 0.12)) { w.air = 1 - 0.5 * THREE.MathUtils.smoothstep(-st.vy, 0.8, 2.8); w.idle = 1 - w.air; }        // legs reach for the ground on the way down · the whole jump, not only the fast parts (at the top he used to stand or run in the air)
+    else if (st.speed < 0.15) { w.idle = 1; lastG = -1; }
     else {
       let gi = 0;
       for (let i = 0; i < gaits.length; i++) if (st.speed >= gaits[i].min) gi = i;
       w.g[gi] = 1;
       const g = gaits[gi];
       g.action.timeScale = THREE.MathUtils.clamp(st.speed / g.native, g.tsMin, g.tsMax);
+      syncGait(gi);
       if (st.speed < 0.5) { w.g[gi] = st.speed / 0.5; w.idle = 1 - w.g[gi]; }
     }
-    blendTo(w, dt);
+    const acc = dt > 0 ? (st.speed - (st.speed0 ?? st.speed)) / dt : 0; st.speed0 = st.speed;
+    life.update(dt, { speed: st.speed, acc, turn: dt > 0 ? Math.atan2(Math.sin(yaw - yaw0), Math.cos(yaw - yaw0)) / dt : 0, still: w.idle === 1 && !wish.lengthSq(), grounded: st.grounded, top: SPEED.sprint });
+    blendTo(w, dt, w.air ? 14 : st.weights.air > 0.3 ? 12 : 8);
     mixerPose(dt);
     muscles.spreadArms(1);
     // relaxed hands: the clips leave the hand flat with the fingers spread like a fork; a kid walking or running holds them half
     // closed (more closed the faster he runs). Same finger curl as holding a bar, just weaker.
     relax += (THREE.MathUtils.lerp(0.35, 0.75, THREE.MathUtils.smoothstep(st.speed, 0.5, 2.6)) - relax) * (1 - Math.exp(-6 * dt));
-    applyGrip(player, relax);
-    footToGround(dt, st.grounded);
+    applyGrip(player, Math.max(relax, life.fist));
+    life.pose(dt, yaw, camYaw);
+    footToGround(dt, st.grounded, life.sink);
   }
 
   const ROPE_CLEAR = 0.5;                  // a swimmer's middle stays this far from a lane rope (arms reach out in the stroke)
@@ -381,7 +416,7 @@ export async function createPlayer({ scene, phys, url = new URLSearchParams(loca
   }
 
   const player = {
-    root, model, scaler, bones, mixer, clips, muscles, outfit, ch, st, gaits, mixerPose, floatH,
+    life, root, model, scaler, bones, mixer, clips, muscles, outfit, ch, st, gaits, mixerPose, floatH,
     get yaw() { return yaw; },
     set yaw(v) { yaw = v; root.rotation.set(0, v, 0); },   // set all three: a quaternion copy can leave x/z at ±π (= facing flipped)
     // exercises: take the body over. fn(dt) poses the skeleton itself (mixer stays paused).

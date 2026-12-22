@@ -13,7 +13,7 @@ export const EXERCISES = {
   bench: {
     clip: 'Bench_Press', machine: 'bench', name: 'לחיצת חזה', gains: { chest: 1, arms: 0.35, shoulders: 0.25 },
     signal: P => -(P.hl.y + P.hr.y),            // p: bar at the top (0) -> on the chest (1)
-    mouse: +1, effortTo: 0, grip: 1, reps: 8, path: 'bench',
+    mouse: +1, effortTo: 0, grip: 2, reps: 8, path: 'bench',
     hint: { out: 'הורידו את המוט', back: 'דחפו למעלה!' },
     shot: { pos: [1.05, 1.05, 0.55], look: [0, 0.42, -0.2] },
   },
@@ -35,14 +35,14 @@ export const EXERCISES = {
   row: {
     clip: 'Seated_Row', machine: 'row', name: 'חתירה בכבל', gains: { back: 1, arms: 0.4 },
     signal: P => -(P.hl.z + P.hr.z),            // arms reaching forward (0) -> handle at the belly (1)
-    mouse: +1, effortTo: 1, grip: 1, reps: 8,
+    mouse: +1, effortTo: 1, grip: 1.6, reps: 8,
     hint: { out: 'משכו אליכם!', back: 'שחררו לאט' },
     shot: { pos: [1.5, 1.05, 0.5], look: [0, 0.55, 0.25] },
   },
   curl: {
     clip: 'Barbell_Curl', machine: 'barbellStand', name: 'כפיפת מרפקים', gains: { arms: 1 },
     signal: P => P.hl.y + P.hr.y,               // bar at the thighs (0) -> at the chest (1)
-    mouse: -1, effortTo: 1, grip: 1, reps: 8,
+    mouse: -1, effortTo: 1, grip: 1.7, reps: 8,
     hint: { out: 'הרימו את המוט!', back: 'הורידו לאט' },
     shot: { pos: [1.2, 1.05, 1.6], look: [0, 0.7, 0] },
   },
@@ -50,7 +50,7 @@ export const EXERCISES = {
     clip: 'Upright_Row', machine: 'barbellStand', name: 'חתירה אנכית', gains: { shoulders: 1, back: 0.4, arms: 0.2 },
     top: 0.86,                                  // the last bit of the real rep puts the bar inside the upper arms
     signal: P => P.hl.y + P.hr.y,
-    mouse: -1, effortTo: 1, grip: 1, reps: 8,
+    mouse: -1, effortTo: 1, grip: 1.7, reps: 8,
     hint: { out: 'משכו עד הסנטר!', back: 'הורידו לאט' },
     shot: { pos: [1.2, 1.1, 1.6], look: [0, 0.75, 0] },
   },
@@ -204,8 +204,8 @@ export function applyGrip(player, amount) {
   if (amount <= 0) return;
   for (const side of ['Left', 'Right']) {
     for (const [b, ang] of GRIP) player.bones[side + b].quaternion.multiply(_gq.setFromAxisAngle(_X, ang * amount));
-    player.bones[side + 'HandThumb1'].quaternion.multiply(_gq.setFromAxisAngle(THUMB_AXIS[side], 0.35 * amount));
-    player.bones[side + 'HandThumb2'].quaternion.multiply(_gq.setFromAxisAngle(_X, 0.35 * amount));
+    player.bones[side + 'HandThumb1'].quaternion.multiply(_gq.setFromAxisAngle(THUMB_AXIS[side], 0.35 * Math.min(1, amount)));
+    player.bones[side + 'HandThumb2'].quaternion.multiply(_gq.setFromAxisAngle(_X, 0.35 * Math.min(1, amount)));
   }
 }
 
@@ -436,6 +436,23 @@ export function startExercise(station, { player, coach, onRep, onSet, level = 1 
   const aF = mixer.clipAction(clip), aB = mixer.clipAction(clipB);
   for (const a of [aF, aB]) { a.reset().play(); a.paused = true; }
   let wF = 1, p = 0;
+  // vp = the progress the BODY shows. The mouse gives p in jerks (a few pixels a frame, dead stops); a real weight cannot start or stop at
+  // once, so the body follows p like something heavy: a critically damped follow, a little slower on a heavier level. The path of the
+  // movement is untouched, reps are still counted on p.
+  let vp = 0, vv = 0, tremT = 0;
+  const lag = 0.07 + 0.02 * (level - 1);
+  function follow(dt) {
+    if (dt <= 0) return;
+    const w = 2 / lag, x = w * dt, e = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x), d = vp - p, t = (vv + w * d) * dt;
+    vv = (vv - w * t) * e; vp = THREE.MathUtils.clamp(p + (d + t) * e, 0, 1);
+    if (Math.abs(vp - p) < 1e-4 && Math.abs(vv) < 1e-3) { vp = p; vv = 0; }
+  }
+  // the last two reps of a set are hard: the weight shakes a little while he pushes it (only while it moves, in the pushing half)
+  function shake(dt) {
+    if (st.reps < def.reps - 2 || vp < 0.08 || vp > 0.92) return 0;
+    const pushing = def.effortTo ? vv > 0.15 : vv < -0.15; if (!pushing) return 0;
+    tremT += dt; return (Math.sin(tremT * 61) + Math.sin(tremT * 83 + 1)) * 0.0028;
+  }
   const st = { p: 0, phase: 'out', reps: 0, set: 1, repStart: 0, phaseStart: 0, lastMove: 0, time: 0,
     lastQuality: null, msg: null };
 
@@ -457,7 +474,8 @@ export function startExercise(station, { player, coach, onRep, onSet, level = 1 
     // one half only, played forwards and backwards: the mocap "return" half never matches the "out"
     // half exactly, and every switch between them made the weights jump (props QA, 6 Dec)
     wF = 1;
-    const pp = p * (def.top || 1);
+    follow(dt);
+    const pp = THREE.MathUtils.clamp(vp + shake(dt), 0, 1) * (def.top || 1);
     aF.time = lookup(meas.fwd, pp); aB.time = lookup(meas.back, pp);
     aF.setEffectiveWeight(wF); aB.setEffectiveWeight(1 - wF);
     player.mixerPose(0);
@@ -476,7 +494,7 @@ export function startExercise(station, { player, coach, onRep, onSet, level = 1 
 
   return {
     station, st,
-    get p() { return p; },
+    get p() { return p; }, get shown() { return vp; },
     // dy = mouse pixels this frame (down = positive); keys = input state
     update(dt, dy, keys) {
       st.time += dt;
@@ -492,7 +510,7 @@ export function startExercise(station, { player, coach, onRep, onSet, level = 1 
     // which way to move next, for the HUD arrow
     get nextWay() { return st.phase === 'out' ? 'out' : 'back'; },
     // the lifting contest (liftcontest.js) drives the bar itself and puts him back on the bench after standing aside
-    setP(v) { p = THREE.MathUtils.clamp(v, 0, 1); st.p = p; },
+    setP(v) { p = vp = THREE.MathUtils.clamp(v, 0, 1); vv = 0; st.p = p; },
     relock() {
       player.lock(dt => pose(dt));
       player.root.position.copy(machine.group.position); player.yaw = machine.group.rotation.y;

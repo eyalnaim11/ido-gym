@@ -1,7 +1,8 @@
 // Boot + main loop. Stage 1: the house, Ido walking/running, the camera, machines, save.
 import * as THREE from 'three';
 import { initPhysics } from './physics.js';
-import { pickQuality } from './quality.js';
+import { pickQuality, savedStep, saveStep } from './quality.js';
+import { createMirrors } from './mirror.js';
 import { createInput } from './input.js';
 import { createPlayer } from './player.js';
 import { createCameraRig } from './camera.js';
@@ -186,25 +187,48 @@ if (quality.level !== 'low' && params.get('post') !== '0') {
   composer.setSize(innerWidth, innerHeight);
   addEventListener('resize', () => composer.setSize(innerWidth, innerHeight));
 }
-const render = () => composer ? composer.render() : renderer.render(scene, camera);
+// live mirrors (high only): ?mirror=0 = the old still ones
+const mirrors = quality.level === 'high' && house && params.get('mirror') !== '0' ? createMirrors({ scene, camera, renderer, house, phys, player }) : null;
+game.mirrors = mirrors;
+const render = () => { mirrors?.render(); if (composer) composer.render(); else renderer.render(scene, camera); };
 game.render = render;
 
 let last = performance.now();
 let errShown = 0;
-// Auto quality: after a short warm-up, if frames stay slow, drop the expensive parts live
-// (ambient occlusion first, then resolution) - no reload, and remember it for next time.
-let fpsAcc = 0, fpsN = 0, fpsWarm = 0, fpsSteps = 0;
+// Auto quality: if frames STAY slow, drop the expensive parts one at a time, live: the live mirror, then ambient occlusion, then
+// resolution. A single freeze (loading a new house, a shader being built, the tab in the background) never counts: frames over a
+// quarter of a second are ignored, every pause / upgrade starts the clock again, and two slow stretches in a row are needed.
+// (Before 22 Dec one freeze lowered the picture for good.) A level he picked himself in the Esc menu is never touched.
+const STEPS = [
+  () => { if (!mirrors) return false; mirrors.on = false; return 'live mirrors off'; },
+  () => { if (!composer) return false; composer = null; house?.setContactShadows?.(true); return 'AO off'; },
+  () => { renderer.setPixelRatio(Math.max(0.75, renderer.getPixelRatio() * 0.8)); renderer.setSize(innerWidth, innerHeight); return 'lower resolution'; },
+];
+// off = bit per step. The mirrors only go when they were really being drawn while it was slow (outside they cost nothing).
+const aq = { off: 0, acc: 0, n: 0, slow: 0, seen: 0, warm: 5, auto: !params.has('q') && !quality.manual };
+game.autoQuality = aq;
+const ALL = (1 << STEPS.length) - 1;
+game.fpsReset = (warm = 4) => { aq.acc = aq.n = aq.slow = 0; aq.warm = Math.max(aq.warm, warm); };
+document.addEventListener('visibilitychange', () => game.fpsReset(2));
+if (aq.auto && !params.has('test')) { const was = savedStep(); STEPS.forEach((f, k) => { if (was >> k & 1) { f(); aq.off |= 1 << k; } }); }
 function autoQuality(dt) {
-  if (params.has('q') || fpsSteps >= 2 || game.paused) return;
-  if ((fpsWarm += dt) < 4) return;
-  fpsAcc += dt; fpsN++;
-  if (fpsAcc < 6) return;
-  const fps = fpsN / fpsAcc; fpsAcc = 0; fpsN = 0;
-  if (fps >= 48) return;
-  fpsSteps++;
-  if (composer) { composer = null; console.info('auto quality: AO off at', fps.toFixed(0), 'fps'); }
-  else { renderer.setPixelRatio(Math.max(0.75, renderer.getPixelRatio() * 0.8)); renderer.setSize(innerWidth, innerHeight); console.info('auto quality: lower resolution'); }
-  try { localStorage.setItem('ido-gym-quality', quality.level === 'high' ? 'medium' : 'low'); } catch (e) { /* ignore */ }
+  if (!aq.auto || aq.off === ALL) return;
+  if (game.paused || document.hidden) { game.fpsReset(1); return; }
+  if (dt > 0.25) return;
+  if (aq.warm > 0) { aq.warm -= dt; return; }
+  if (!aq.n && !aq.slow) aq.seen = 0;
+  aq.acc += dt; aq.n++; if (mirrors?.on && mirrors.live.length) aq.seen += dt;
+  if (aq.acc < 5) return;
+  const fps = aq.n / aq.acc; aq.acc = aq.n = 0;
+  if (fps >= 45) { aq.slow = 0; return; }
+  if (++aq.slow < 2) return;
+  let what = false;
+  for (let k = 0; k < STEPS.length && !what; k++) {
+    if (aq.off >> k & 1 || (k === 0 && mirrors && aq.seen < 4)) continue;      // of the ten slow seconds
+    aq.off |= 1 << k; what = STEPS[k]();
+  }
+  if (!what) { game.fpsReset(2); return; }
+  console.info('auto quality:', what, 'at', fps.toFixed(0), 'fps'); saveStep(aq.off); game.fpsReset(2);
 }
 function frame(now) {
   requestAnimationFrame(frame);           // first, so one bad frame can never freeze the game
@@ -214,11 +238,12 @@ function frame(now) {
   music.update(dt);                       // also while a menu is open
   render();
 }
+const NO_KEYS = {};                       // while the new house is shown he stands still
 function step(dt) {
   game.time += dt; game.frames++;
   const inp = input.take();
   if (game.paused) return;
-  player.update(dt, input.st, rig.moveYaw);
+  player.update(dt, rig.cine && game.revealing ? NO_KEYS : input.st, rig.moveYaw);
   phys.step(dt);
   rig.update(dt, inp);
   house?.update?.(dt, game.time);

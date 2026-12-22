@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { addWind, matte, windUniforms } from './wind.js';
 
 // ------------------------------------------------------------------ layout constants
 const FL = 0.45, CEIL = 3.15, WTOP = 3.7, EAVE = 3.5, DOORH = 2.1;
@@ -89,6 +90,7 @@ async function makeShared({ scene, phys, renderer, quality }) {
         m.roughness = Math.max(m.roughness, 0.5); m.metalness = Math.min(m.metalness, 0.25);
         if (m.alphaTest > 0 || m.userData.gltfExtensions === undefined && m.transparent === false && /shrub|fern|calathea|anthurium|pachira|potted/.test(id)) { m.alphaTest = Math.max(m.alphaTest, 0.5); m.transparent = false; m.depthWrite = true; }
         m.side = THREE.DoubleSide;
+        if (!o.indoor && /tree|shrub|fern/.test(id)) addWind(m, /tree/.test(id) ? 'tree' : 'bush');
       }
       models.set(id, { variants, pivot: variants[0].pivot, size: variants[0].size, mats: [...mats], indoor: o.indoor });
     } catch (e) { console.warn('model failed', id, e.message); }
@@ -565,7 +567,7 @@ function addGroundCover(b, G, trees, rnd, skip = null, A = false, trk5 = false) 
   b.instances('shrub_04', 0, shrubs4.slice(0, 5), { cast: false });
   for (const q of shrubs2) b.colCyl(q.x, 0, q.z, 0.3, 1.0, 'bush');
   // blades
-  const tg = tuftGeometry(), tm = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.9 }), im = new THREE.InstancedMesh(tg, tm, tuft.length), mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), c = new THREE.Color();
+  const tg = tuftGeometry(), tm = addWind(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.9 }), 'grass'), im = new THREE.InstancedMesh(tg, tm, tuft.length), mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), c = new THREE.Color();
   tuft.forEach((it, i) => { q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), it.ry); mtx.compose(new THREE.Vector3(it.x, 0, it.z), q, new THREE.Vector3(it.s, it.s * (0.8 + rnd() * 0.6), it.s)); im.setMatrixAt(i, mtx); const k = 0.75 + rnd() * 0.4; c.setRGB(k * (0.95 + rnd() * 0.1), k, k * (0.85 + rnd() * 0.2)); im.setColorAt(i, c); });
   im.castShadow = false; im.receiveShadow = true; im.frustumCulled = false; im.name = b.name + ':tufts'; b.owned.push(tm); b.group.add(im);
   // meadow flowers: stems + heads (white / yellow / pink / lilac) in small clusters
@@ -574,6 +576,7 @@ function addGroundCover(b, G, trees, rnd, skip = null, A = false, trk5 = false) 
   const fl = []; for (const [cx, cz] of spots) for (let k = 0; k < 9; k++) { const x = cx + (rnd() - 0.5) * 1.2, z = cz + (rnd() - 0.5) * 1.2; if (clear(x, z)) fl.push({ x, z, h: 0.28 + rnd() * 0.22, c: [0xffffff, 0xf6d84a, 0xf08ab0, 0xb9a0e8, 0xffffff][Math.floor(rnd() * 5)] }); }
   const sg = new THREE.CylinderGeometry(0.004, 0.005, 1, 4); sg.translate(0, 0.5, 0); const hg = new THREE.SphereGeometry(0.032, 7, 5); hg.scale(1, 0.55, 1);
   const sm = new THREE.MeshStandardMaterial({ color: 0x3f7a2c, roughness: 0.9 }), hm = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 });
+  addWind(sm, 'grass'); addWind(hm, 'grass');
   const stems = new THREE.InstancedMesh(sg, sm, fl.length), heads = new THREE.InstancedMesh(hg, hm, fl.length);
   fl.forEach((it, i) => { mtx.compose(new THREE.Vector3(it.x, 0, it.z), new THREE.Quaternion(), new THREE.Vector3(1, it.h, 1)); stems.setMatrixAt(i, mtx); mtx.compose(new THREE.Vector3(it.x, it.h, it.z), new THREE.Quaternion(), new THREE.Vector3(1, 1, 1)); heads.setMatrixAt(i, mtx); heads.setColorAt(i, c.set(it.c)); });
   for (const m of [stems, heads]) { m.castShadow = false; m.receiveShadow = true; m.frustumCulled = false; b.group.add(m); }
@@ -824,8 +827,10 @@ function modLot(S, o2 = {}) {
   const T = { a: [], b: [], na: [], far: [], lan: [] };
   const b = new Builder(S, EST ? 'lot6' : o2.trk5 ? 'lot5' : A ? 'lot4' : PL ? 'lot3' : G ? 'lot2' : 'lot');
   b.mat('grass', { tex: 'leafy_grass', tile: 3.2, color: 0xb9dc8e, vcol: true, cast: false, normal: 1.2, env: 'ext' });
+  matte(b.mats.grass);
   b.mat('grassFar', { tex: 'leafy_grass', tile: 7, color: 0x9aa868, cast: false, normal: 0.6 });
   b.mat('bark', { tex: 'bark_brown_02', tile: [1.1, 1.1], color: 0xd8cbb6, env: 'ext' });
+  matte(b.mats.grassFar);
   b.mat('leaves', { map: S.leafTex, color: 0xe0f2b0, alphaTest: 0.45, side: THREE.DoubleSide, rough: 0.9, vcol: true, cast: false });
   b.mat('leafcore', { color: 0x1d3414, rough: 1, cast: false });
   b.mat('fence', { tex: 'brown_planks_03', tile: [1.1, 1.1], color: 0xffffff, vcol: true });      // fence boards + posts + gate in one draw call (vertex colours)
@@ -843,6 +848,7 @@ function modLot(S, o2 = {}) {
     }
     b.mat('stoneP', EST ? { map: ashlar, tile: [1.0, 1.0], color: 0xffffff, rough: 0.9 } : { tex: 'concrete_pavers_02', tile: [1.0, 1.0], color: 0xd9d2c4 });
     b.mat('turf', { tex: 'leafy_grass', tile: [2.6, 2.6], color: 0xffffff, vcol: true, cast: false, normal: 1.0, rough: 0.95 });
+    matte(b.mats.turf);
     b.mat('pitchLine', { color: 0xf1f1ea, rough: 0.9, cast: false });
     b.mat('ballM', { map: S.ballTex, rough: 0.55, cast: false });
     b.mat('sportsCol', { color: 0xffffff, vcol: true, rough: 0.7, cast: false });
@@ -2832,6 +2838,7 @@ export async function createHouse({ scene, phys, renderer, quality, contactShado
     for (const id of LIGHT_PRIO[n] || [...built.keys()]) { if (left <= 0) break; const l = pool[id]?.shift(); if (l) { l.visible = true; left--; } }
   };
   // visible tread under (x, z) for a point whose invisible ramp is at yRamp (the porch ramp runs up to ~9 cm under the treads, the others 0..one riser over them); null = no stair there
+  house.moduleGroup = (id) => built.get(id)?.group;
   house.stepAt = (x, z, yRamp) => {
     for (const s of house.steps) if (x >= s[0] && x <= s[1] && z >= s[2] && z <= s[3] && s[4] <= yRamp + 0.15 && s[4] >= yRamp - 0.3) return s;
     return null;
@@ -2898,6 +2905,7 @@ export async function createHouse({ scene, phys, renderer, quality, contactShado
   house.update = (dt, t) => {
     if (needCapture && renderer) { needCapture = false; for (const m of built.values()) m.capture?.(renderer, scene); }
     if (S.interior.length && S.interior[0].envMap !== scene.environment) for (const m of S.interior) m.envMap = scene.environment;
+    windUniforms.windT.value = t;
     for (const m of built.values()) m.update?.(dt, t);
   };
   house.dispose = () => {

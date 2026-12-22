@@ -15,6 +15,9 @@ import { createSwimRace } from './swimrace.js';
 import { withLiftContest, idoStrength } from './liftcontest.js';
 import { createGuide } from './guide.js';
 import { createTutorial } from './tutorial.js';
+import { setManualQuality } from './quality.js';
+import { createMoments } from './moments.js';
+import { MOON_DIR } from './environment.js';
 
 const USE_RADIUS = 1.0;
 const QUALITY_HE = { perfect: 'מושלם!', good: 'יפה!', fast: 'לאט יותר' };
@@ -115,7 +118,9 @@ export async function setupGame(game) {
   } });
   game.swimRace = swimRace;
 
-  let active = null, busy = false, saveT = 0;
+  let active = null, busy = false, saveT = 0, setsHere = 0;
+  const moments = createMoments({ game, player, rig, hud, save });
+  game.moments = moments;
   const near = () => {
     let best = null, bd = USE_RADIUS;
     for (const s of stations) {
@@ -168,6 +173,7 @@ export async function setupGame(game) {
   const showPlan = () => { const nx = nextPlan(); hud.plan(plan.map(x => ({ ...x, done: !!save.today.done[x.id], next: x === nx }))); };
   showPlan();
   function setDone(station) {
+    setsHere++;
     save.sets[station.type] = (save.sets[station.type] || 0) + 1;
     tut.on('set', station);
     if (!save.today.done[station.type]) {
@@ -211,7 +217,7 @@ export async function setupGame(game) {
   }
   function enter(station) {
     return fadeDo(() => {
-      hud.prompt(null); hud.newScene();
+      hud.prompt(null); hud.newScene(); setsHere = 0; rig.freeFov = false; rig.stopCine(); moments.stopPump();
       if (station.kind === 'cardio' || station.kind === 'pullup' || station.kind === 'track' || station.kind === 'football') {
         active = station.start({ coach, hud, onRep: q => onRep(station, q), onSet: () => setDone(station), best: save.best,
           fade: fadeDo, camera: game.camera, shot: s => rig.setShot(s || clearShot(station)),
@@ -266,7 +272,7 @@ export async function setupGame(game) {
     });
   }
   function leave() {
-    const station = active.station;
+    const station = active.station, won = setsHere > 0;
     return fadeDo(() => {
       active.stop(); active = null; hud.newScene(); tut.on('leave', station);
       putDownSound(station.type);
@@ -277,6 +283,8 @@ export async function setupGame(game) {
         player.unlock(station.usePoint.clone().setY(station.usePoint.y + 0.02), away);
         rig.snapBehind();
       }
+      rig.freeFov = true;
+      if (won) { moments.pump(station.def?.gains || station.gains || station.rhythm?.gains); if (station.kind !== 'track') moments.celebrate(station); }
       persist();
     });
   }
@@ -329,7 +337,8 @@ export async function setupGame(game) {
     hud.update(dt);
     if (save.energy < 100 && !active) { save.energy = Math.min(100, save.energy + dt / 30); if (Math.random() < dt) hud.energy(save.energy, save.boost); }
     if ((saveT += dt) > 30) { saveT = 0; persist(); }
-    if (busy) return;
+    moments.update(dt);
+    if (busy || game.revealing) return;
     swimRace.update(dt, input.keys, !!active);
     if (active) {
       if (active.free) {                         // running the track: normal movement, E to stop
@@ -348,7 +357,7 @@ export async function setupGame(game) {
       player.st.swum -= 8;
       onRep({ type: 'swim', gains: { back: 0.7, shoulders: 0.6, arms: 0.4, legs: 0.2 } }, 'good');
     }
-    const s = near();
+    const s = rig.cine ? null : near();
     hud.prompt(s ? (s.def?.name || s.name) : null);
     if (s !== lastNear) { lastNear = s; if (s) tut.on('near', s); }
     tut.update(dt, s?.type || null);
@@ -417,14 +426,18 @@ function setupShop(game, { save, hud, coach, persist, stations, fadeDo, buildSta
       if (!hs || save.coins < hs.price || !house?.STAGES?.[next]) return;
       save.coins -= hs.price; save.houseStage = next; persist();
       close();
-      busyUpgrade = true;
+      busyUpgrade = true; const before = house.STAGES[next - 1] || [];
+      game.fpsReset?.();
       await fadeDo(() => {});
       hud.fade(true);
       await house.setStage(next);
       await buildStations();
       game.photos?.rebuild(); game.trophies?.rebuild();
       player.unlock(house.spawn.pos.clone(), house.spawn.rotY); rig.snapBehind();
-      rebuildPlan(); game.guide?.reset(); hud.fade(false); busyUpgrade = false;
+      rebuildPlan(); game.guide?.reset();
+      house.update(0, game.time);                                  // the still mirrors take their picture before anything moves
+      game.fpsReset?.(8); game.moments.reveal(house.STAGES[next].filter(id => !before.includes(id)), next);
+      hud.fade(false); busyUpgrade = false;
       hud.toast('הבית גדל!', 'big'); if (!coach.say('house_' + next)) coach.say('muscles_grew');
       persist();
       return;
@@ -480,7 +493,7 @@ function setupPause(game, save, coach, persist) {
   $('p-sfx').oninput = e => { save.settings.sfx = +e.target.value; sfx.volume = save.settings.sfx; };
   $('p-music').oninput = e => { save.settings.music = +e.target.value; music.volume = save.settings.music; };
   $('p-q').onchange = e => {
-    try { localStorage.setItem('ido-gym-quality', e.target.value); } catch (er) { /* ignore */ }
+    setManualQuality(e.target.value);
     save.settings.quality = e.target.value; persist(); location.reload();
   };
   $('p-copy').onclick = async () => {
@@ -535,11 +548,11 @@ function setupClock(game, hud) {
   let tod = 0.35, acc = 0;                                  // 08:24 in the morning when the game starts
   const ltr = s => '\u2066' + s + '\u2069';
   // moonlight + a soft fill so he can still play at night (kept in the game, the sky module stays as it is)
-  const moon = new THREE.DirectionalLight(0x9db7ff, 0); moon.position.set(-30, 50, 20);
+  const moon = new THREE.DirectionalLight(0x9db7ff, 0); moon.position.copy(MOON_DIR).multiplyScalar(60);        // the light comes from the moon that hangs in the sky
   const fill = new THREE.HemisphereLight(0x5b6c9a, 0x1b1d24, 0);
   game.scene.add(moon, fill);
   const night = t => { const d = Math.min(Math.abs(t - 0.5), 0.5); return THREE.MathUtils.smoothstep(d, 0.2, 0.3); };   // 0 day .. 1 night
-  const applySky = t => { env.setTimeOfDay(t); const n = night(t); moon.intensity = 0.55 * n; fill.intensity = 0.6 * n; game.night = n;
+  const applySky = t => { env.setTimeOfDay(t); const n = night(t); moon.intensity = 2.0 * n; fill.intensity = 2.3 * n; game.night = n;
     const h = game.house; if (h?.setNight && (n > 0.5) !== h.night) h.setNight(n > 0.5); };   // stage 6: floodlights, bollards, pool lamps
   game.clock = { get tod() { return tod; }, set(t) { tod = t; applySky(t); } };
   applySky(tod);

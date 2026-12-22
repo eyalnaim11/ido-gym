@@ -134,3 +134,13 @@ canvas#game { display: block; width: 100vw; height: 100vh; }
 /* trophy dots in the shop list */
 .cup { display: inline-block; width: 13px; height: 13px; border-radius: 50%; margin-inline-end: 7px; vertical-align: -1px; background: #4a4d55; box-shadow: inset 0 -2px 3px rgba(0,0,0,.35); }
 .cup.t1 { background: #b0703a; } .cup.t2 { background: #d6d8dc; } .cup.t3 { background: #d9a63e; }
+
+/* 22 Dec: everything on the screen is bigger (13 px text was hard to read for a kid at arm's length); a filmed moment hides it all but the big words */
+#hud .chip, #hud .muscles, #hud .energy, #hud .plan, #hud .ex, #hud .cardio { zoom: 1.14; }
+#hud .prompt { font-size: 24px; } #hud .subtitle { font-size: 25px; } #hud .tut-keys { font-size: 17px; } #hud .tut-skip { font-size: 14px; }
+@media (min-height: 860px) { #hud .chip, #hud .muscles, #hud .energy, #hud .plan, #hud .ex, #hud .cardio { zoom: 1.32; } #hud .prompt { font-size: 28px; } #hud .subtitle { font-size: 29px; } }
+#hud .gauge { height: 235px; margin: 24px auto 30px; } #hud .ex-help { font-size: 14.5px; line-height: 1.5; }
+#hud > * { transition-property: opacity, transform, visibility; }
+#hud.film > :not(.toast):not(.subtitle):not(.fade) { opacity: 0 !important; }
+.toast.on { animation: pop .38s cubic-bezier(.2, 1.5, .4, 1); }
+@keyframes pop { from { opacity: 0; transform: translateX(-50%) scale(.55); } to { opacity: 1; transform: translateX(-50%) scale(1); } }

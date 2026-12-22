@@ -104,7 +104,8 @@ export function createHud(root = document.getElementById('hud')) {
     },
     // a toast a little later, dropped if he has left (or entered) a station by then (the penalty hint showed up on the cones)
     later(text, kind, ms) { const e = scene; setTimeout(() => { if (e === scene) this.toast(text, kind); }, ms); },
-    newScene() { scene++; },
+    newScene() { scene++; toastT = 0; toast.classList.remove('on'); },       // a message of the last place does not follow him to the next
+    film(on) { root.classList.toggle('film', on); },      // a filmed moment: only the big words stay on the screen
     subtitle(text) { sub.textContent = text; sub.classList.add('on'); subT = 3.2; },
     fade(on) { fade.classList.toggle('on', on); },
     update(dt) {

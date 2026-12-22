@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { setupOutfit } from './outfit.js';
+import { setupOutfit, cleanSeams } from './outfit.js';
 import { IDO_SCALE } from './player.js';
 
 export const RIVALS = [
@@ -19,7 +19,7 @@ function loadKids() {
   return loading ||= Promise.all(RIVALS.map(async r => {
     try {
       const g = await new GLTFLoader().loadAsync(`./assets/rivals/${r.file}`);
-      g.scene.traverse(o => { if (o.isMesh) { o.frustumCulled = false; o.castShadow = true; o.receiveShadow = true; } });
+      g.scene.traverse(o => { if (o.isMesh) { o.frustumCulled = false; o.castShadow = true; o.receiveShadow = true; cleanSeams(o.material); } });
       g.scene.position.y = g.scene.userData.lift || 0;   // his legs were straightened from a wide T-pose stance: soles back on the floor (rival-build.py)
       loaded[r.file] = g.scene;
     } catch (e) { console.warn('rival model missing', r.file); }

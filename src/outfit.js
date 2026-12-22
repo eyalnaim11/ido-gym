@@ -12,6 +12,21 @@ export const OUTFIT_COLORS = {
 export const OUTFIT_PRICE = 15;
 const DEFAULTS = { shirt: '#f2f2f2', shorts: '#1b2235', shoes: '#1a1a1a' };
 
+// White dots on dark cloth and hair: the scanned texture is hundreds of small islands packed side by side, so the shrunken copies of the
+// picture (mipmaps) and the samples just outside a triangle's edge picked up the neighbour island. No mipmaps + centroid sampling = clean.
+export function cleanSeams(mat) {
+  const map = mat.map; if (!map) return;
+  if (map.generateMipmaps) { map.generateMipmaps = false; map.minFilter = THREE.LinearFilter; map.needsUpdate = true; }
+  const own = mat.onBeforeCompile, key = mat.customProgramCacheKey();
+  mat.onBeforeCompile = (sh, r) => {
+    own.call(mat, sh, r);
+    sh.vertexShader = sh.vertexShader.replace('#include <uv_pars_vertex>', '#include <uv_pars_vertex>\ncentroid out vec2 cUv;').replace('#include <uv_vertex>', '#include <uv_vertex>\ncUv = vMapUv;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <uv_pars_fragment>', '#include <uv_pars_fragment>\ncentroid in vec2 cUv;')
+      .replace('#include <map_fragment>', THREE.ShaderChunk.map_fragment.replace('vMapUv )', 'cUv )'));
+  };
+  mat.customProgramCacheKey = () => key + '+seams'; mat.needsUpdate = true;
+}
+
 export function setupOutfit(model) {
   const uniforms = {
     uShirt: { value: new THREE.Color(DEFAULTS.shirt) }, uShorts: { value: new THREE.Color(DEFAULTS.shorts) }, uShoes: { value: new THREE.Color(DEFAULTS.shoes) },
@@ -56,7 +71,7 @@ export function setupOutfit(model) {
         }`);
     };
     mat.customProgramCacheKey = () => 'ido-outfit';
-    mat.needsUpdate = true;
+    cleanSeams(mat);
   });
   return {
     set({ shirt, shorts, shoes } = {}) {
