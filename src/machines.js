@@ -12,7 +12,7 @@ const texCache = new Map();
 function tex(name, kind, repeat = 1, srgb = false) {
   const key = `${name}/${kind}/${repeat}`;
   if (texCache.has(key)) return texCache.get(key);
-  const t = texLoader.load(`./assets/textures/${name}/${kind}.jpg`);
+  const t = texLoader.load(`./assets/textures/${name}/${kind}.webp`);
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repeat, repeat);
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;

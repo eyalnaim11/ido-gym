@@ -2327,7 +2327,7 @@ export async function createHouse({ scene, phys, renderer, quality, contactShado
   let needCapture = false;      // mirrors are captured on the next update: by then the game has put its machines in the gym
   house.setStage = async (n, keep = null) => {          // keep = array that gets the removed modules instead of freeing them now (the building film takes the old house apart); whoever passes it calls dispose()
     const want = STAGES[n]; if (!want) throw new Error('unknown stage ' + n);
-    if (n >= 4) await S.loadVilla();
+    if (n >= 4) await S.loadVilla(); else if (n >= 2) await S.loadMid();
     for (const [id, m] of [...built]) if (!want.includes(id)) {
       root.remove(m.group); m.colliders.forEach((c) => phys.remove(c)); if (keep) keep.push([id, m]); else m.dispose(); built.delete(id);
     }
@@ -2336,6 +2336,7 @@ export async function createHouse({ scene, phys, renderer, quality, contactShado
       root.add(m.group); built.set(id, m); if (night) m.setNight?.(true);
     }
     agg(); house.stage = n; applyLights(n); needCapture = true; house.setContactShadows(house.contactShadows);
+    if (n === 1) setTimeout(() => S.loadMid().catch(() => {}), 15000);      // what houses 2 and 3 add: after the first screen is up
     if (n === 3) S.loadVilla().catch(() => {});      // the villa materials arrive while he plays stage 3
     house.nightWarm = n >= 6 ? warmNight() : null;
     return house;

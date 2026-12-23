@@ -28,27 +28,30 @@ const POOL6_DECK = { x0: 9.6, x1: 18.95, z0: -8.0, z1: 10.0 };                  
 const GX0 = -17.6, GZ0 = -8.0, GZ1 = 5.0;                                          // stage 2 gym wing interior (x from GX0 to EX0, z from GZ0 to GZ1)                                         // fence line
 const LOT_X0 = -42;                                        // stage 4: the west fence moves out to here (football pitch annex)
 const PITCH4 = { x0: -37, x1: -23, z0: -8, z1: 16, cx: -30, cz: 4 };      // stage 4 pitch playing area (14 x 24 m, long side along z)
-const TEXTURES = ['dirt_floor', 'leafy_grass', 'bark_brown_02', 'brown_planks_03', 'concrete_pavers_02', 'brushed_concrete_03', 'clay_roof_tiles_02',
+const TEXTURES = ['leafy_grass', 'bark_brown_02', 'brown_planks_03', 'concrete_pavers_02', 'brushed_concrete_03', 'clay_roof_tiles_02',
   'painted_plaster_wall', 'laminate_floor_02', 'herringbone_parquet', 'rubber_tiles', 'marble_01', 'oak_veneer_01', 'fabric_leather_01',
-  'fabric_pattern_07', 'white_plaster_02', 'rubberized_track'];
+  'fabric_pattern_07', 'white_plaster_02'];
 
 // real scanned CC0 models (Poly Haven, 1k textures) in assets/models/<id>/model.gltf; indoor = lit with the low interior environment
 const MODELS = {
   tree_olive_a: { indoor: false, file: 'model.glb', keepXZ: true }, tree_olive_far: { indoor: false, file: 'model.glb', keepXZ: true }, tree_olive_a_near: { indoor: false, file: 'model.glb', keepXZ: true }, lantern_head: { indoor: false, file: 'model.glb' },
   shrub_02: { indoor: false }, shrub_03: { indoor: false }, shrub_04: { indoor: false }, fern_02: { indoor: false },
-  Ottoman_01: { indoor: true }, throw_pillows_01: { indoor: true }, lantern_chandelier_01: { indoor: true },
-  sofa_02: { indoor: true }, sofa_03: { indoor: true }, mid_century_lounge_chair: { indoor: true }, painted_wooden_sofa: { indoor: true }, Sofa_01: { indoor: true }, ArmChair_01: { indoor: true }, modern_arm_chair_01: { indoor: true }, coffee_table_round_01: { indoor: true }, modern_coffee_table_01: { indoor: true },
-  side_table_01: { indoor: true }, pachira_aquatica_01: { indoor: true }, calathea_orbifolia_01: { indoor: true }, potted_plant_04: { indoor: true }, anthurium_botany_01: { indoor: true },
-  painted_wooden_chair_01: { indoor: true }, WoodenTable_02: { indoor: true }, dining_table: { indoor: true }, SchoolDesk_01: { indoor: true }, SchoolChair_01: { indoor: true },
-  wooden_bookshelf_worn: { indoor: true }, painted_wooden_nightstand: { indoor: true }, Shelf_01: { indoor: true }, ceramic_vase_01: { indoor: true }, ceramic_vase_02: { indoor: true }, desk_lamp_arm_01: { indoor: true },
+ 
+  sofa_03: { indoor: true }, modern_coffee_table_01: { indoor: true },
+  pachira_aquatica_01: { indoor: true },
+  painted_wooden_chair_01: { indoor: true }, dining_table: { indoor: true }, SchoolDesk_01: { indoor: true }, SchoolChair_01: { indoor: true },
+  painted_wooden_nightstand: { indoor: true }, ceramic_vase_01: { indoor: true }, ceramic_vase_02: { indoor: true }, desk_lamp_arm_01: { indoor: true },
 };
 // villa pack: loaded only when a stage from 4 up is built (preloaded in the background at stage 3)
-const VILLA_TEXTURES = ['stone_tile_wall', 'japanese_cedar_planks', 'granite_tile', 'natural_walnut_veneer', 'white_oak_veneer', 'slab_tiles', 'oak_wood_planks', 'large_floor_tiles_02'];
+const VILLA_TEXTURES = ['rubberized_track', 'stone_tile_wall', 'japanese_cedar_planks', 'granite_tile', 'natural_walnut_veneer', 'white_oak_veneer', 'slab_tiles', 'oak_wood_planks', 'large_floor_tiles_02'];
 const VILLA_MODELS = {
-  modern_wooden_cabinet: { indoor: true }, modern_ceiling_lamp_01: { indoor: true }, steel_frame_shelves_03: { indoor: true }, ceramic_vase_03: { indoor: true }, ceramic_vase_04: { indoor: true }, potted_plant_02: { indoor: true },
-  horse_statue_01: { indoor: true }, marble_bust_01: { indoor: true }, dartboard: { indoor: true }, metal_stool_01: { indoor: true }, dining_chair_02: { indoor: true }, standing_picture_frame_01: { indoor: true }, wooden_display_shelves_01: { indoor: true }, modern_coffee_table_02: { indoor: true },
+  calathea_orbifolia_01: { indoor: true }, Ottoman_01: { indoor: true },
+  modern_wooden_cabinet: { indoor: true }, modern_ceiling_lamp_01: { indoor: true }, ceramic_vase_03: { indoor: true }, ceramic_vase_04: { indoor: true }, potted_plant_02: { indoor: true },
+  horse_statue_01: { indoor: true }, marble_bust_01: { indoor: true }, dartboard: { indoor: true }, metal_stool_01: { indoor: true }, dining_chair_02: { indoor: true },
   stone_fire_pit: { indoor: false }, outdoor_table_chair_set_01: { indoor: false }, covered_car: { indoor: false },
 };
+// first used in stages 2 and 3: they come in the background while he plays house 1, so the very first visit downloads less
+const MID_TEXTURES = ['dirt_floor'], MID_MODELS = { modern_arm_chair_01: { indoor: true }, WoodenTable_02: { indoor: true }, mid_century_lounge_chair: { indoor: true }, sofa_02: { indoor: true }, wooden_bookshelf_worn: { indoor: true } };
 const rng32 = (seed) => () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 const hash3 = (x, y, z) => { const s = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453; return s - Math.floor(s); };
 const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -70,7 +73,7 @@ async function makeShared({ scene, phys, renderer, quality }) {
   };
   const loadTex = (list) => Promise.all(list.map(async (n) => {
     if (cache.has(n)) return;
-    const [map, nor, rough] = await Promise.all([load(`${n}/diff.jpg`, true), load(`${n}/nor.jpg`, false), load(`${n}/rough.jpg`, false)]);
+    const [map, nor, rough] = await Promise.all([load(`${n}/diff.webp`, true), load(`${n}/nor.webp`, false), load(`${n}/rough.webp`, false)]);
     cache.set(n, { map, nor, rough });
   }));
   await loadTex(TEXTURES);
@@ -120,8 +123,8 @@ async function makeShared({ scene, phys, renderer, quality }) {
     takeLight() { if (S.budget.left > 0) { S.budget.left--; return true; } return false; },
   };
   for (const m of models.values()) if (m.indoor) for (const mat of m.mats) S.interiorEnv(mat, INT_ENV);
-  let villa = null;
-  S.loadVilla = () => villa ||= Promise.all([loadTex(VILLA_TEXTURES), loadModels(VILLA_MODELS)]).then(() => { for (const id of Object.keys(VILLA_MODELS)) { const m = models.get(id); if (m?.indoor) for (const mat of m.mats) S.interiorEnv(mat, INT_ENV); } }).catch((e) => { villa = null; throw e; });
+  const pack = (tex, list, first) => { let job = null; return () => job ||= Promise.resolve(first?.()).then(() => Promise.all([loadTex(tex), loadModels(list)])).then(() => { for (const id of Object.keys(list)) { const m = models.get(id); if (m?.indoor) for (const mat of m.mats) S.interiorEnv(mat, INT_ENV); } }).catch((e) => { job = null; throw e; }); };
+  S.loadMid = pack(MID_TEXTURES, MID_MODELS); S.loadVilla = pack(VILLA_TEXTURES, VILLA_MODELS, S.loadMid);
   // leaf texture (transparent card pattern for foliage)
   S.leafTex = S.canvasTex(512, 512, (g, w, h) => {
     const r = rng32(7);
