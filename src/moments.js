@@ -2,9 +2,9 @@
 // muscles he just trained, and the film of the house growing after an upgrade. Any movement key (or E / Space for the film) ends them.
 import * as THREE from 'three';
 import { sfx } from './sfx.js';
+import { createBuildFilm } from './buildfilm.js';
 
 const ease = t => t < 0 ? 0 : t > 1 ? 1 : t * t * (3 - 2 * t);
-const outBack = t => { if (t <= 0) return 0; if (t >= 1) return 1; const u = t - 1; return 1 + 1.9 * u * u * u + 0.9 * u * u; };      // a tiny overshoot = weight
 
 export function createMoments({ game, player, rig, hud, save }) {
   const { phys, input } = game, head = new THREE.Vector3(), dir = new THREE.Vector3();
@@ -48,33 +48,26 @@ export function createMoments({ game, player, rig, hud, save }) {
     // right after a set the trained muscles are a little fuller; it fades in 20 s (never over the maximum)
     pump(gains) { if (gains) { pumpG = gains; pumpK = 1; } },
     stopPump() { if (pumpK > 0) { pumpK = 0; player.muscles.set(save.muscles); } },
-    // the film of the new house: the new parts come up out of the ground while the camera circles, then it flies back behind Ido
-    reveal(ids, stage) {
-      const params = new URLSearchParams(location.search);
-      if (game.test && !params.has('film')) return;
-      const house = game.house, groups = ids.filter(id => !/^lot/.test(id)).map(id => [id, house.moduleGroup(id)]).filter(x => x[1]);
-      const FOCUS = { 2: /gym/, 3: /upstairs/, 4: /gym/, 5: /upstairs/, 6: /yard/ }[stage] || /./;
-      const box = new THREE.Box3(); for (const [id, g] of groups) if (FOCUS.test(id)) box.expandByObject(g);
-      if (box.isEmpty()) return;
-      const c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3()), up = groups.filter(([id]) => FOCUS.test(id));
-      const R = Math.min(30, 8 + Math.max(size.x, size.z) * 0.62), H = Math.min(17, 5.5 + R * 0.38), rise = Math.min(9, size.y + 0.6), LEN = 6.2;
-      const [a0, sweep] = { 2: [-0.75, 0.95], 3: [1.05, -0.8], 4: [-0.9, 0.95], 5: [1.05, -0.8], 6: [0.25, 0.95] }[stage] ?? [0.4, 0.8];
-      const pos = new THREE.Vector3(), look = new THREE.Vector3();
-      const setY = t => up.forEach(([, g], i) => { g.position.y = -rise * (1 - outBack((t - 0.5 - i * 0.25) / 1.9)); });
-      const end = () => { setY(99); game.revealing = false; hud.film(false); film = null; };
-      film = { end }; game.revealing = true; hud.film(true); setY(0);
-      input.st.use = input.st.jump = false;
-      let thud = false;
+    // the building film (buildfilm.js): the old house is taken apart and the new one goes up step by step, then the camera flies back behind Ido.
+    // old = [[id, module]] taken out of the house, still in memory: freed here when the film is over. Returns false when there is no film.
+    willFilm() { return !game.test || new URLSearchParams(location.search).has('film'); },
+    reveal(ids, stage, old = [], onFinished = null) {
+      film?.end();
+      const free = () => { for (const [, m] of old.splice(0)) m.dispose(); };
+      let bf = null; if (api.willFilm()) try { bf = createBuildFilm({ game, stage, ids, old: old.map(([id, m]) => [id, m.group]), onEnd: (w) => { if (w === 'built') { sfx.play('reward', { vol: 0.6 }); onFinished?.(); } } }); } catch (e) { console.error(e); }
+      if (!bf) { free(); return false; }
+      const end = () => { if (!film) return; film = null; try { bf.end(); } finally { free(); game.revealing = false; hud.film(false); input.st.jump = input.st.use = false; game.skipFilm = false; game.fpsReset?.(4); } };
+      film = { end, bf }; game.revealing = true; hud.film(true); input.st.use = input.st.jump = false; game.skipFilm = false;
+      let prev = 0;
       rig.playCine(t => {
-        if (t >= LEN || (t > 0.6 && (input.st.jump || game.skipFilm))) { game.skipFilm = false; input.st.jump = false; end(); return null; }
-        setY(t);
-        if (!thud && t > 2.3) { thud = true; sfx.play('drop', { vol: 0.7, rate: 0.6 }); sfx.play('reward', { vol: 0.6, delay: 0.15 }); }
-        const k = ease(t / LEN), a = a0 + sweep * k, r = R * (1.12 - 0.2 * k);
-        pos.set(c.x + Math.sin(a) * r, Math.max(2.5, c.y - size.y / 2 + H * (1 - 0.25 * k)), c.z + Math.cos(a) * r);
-        look.set(c.x, c.y - size.y * 0.1, c.z);
-        return { pos, look };
+        let shot = null;
+        if (!(t > 0.6 && (input.st.jump || game.skipFilm))) { try { shot = bf.frame(t, Math.max(0, t - prev)); } catch (e) { console.error(e); } prev = t; }
+        if (!shot) end();
+        return shot;
       });
+      return true;
     },
+    get film() { return film?.bf || null; },
     get filming() { return !!film; },
     update(dt) {
       if (film && input.keys.has('KeyE')) game.skipFilm = true;

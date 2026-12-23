@@ -226,6 +226,7 @@ if (aq.auto && !params.has('test')) { const was = savedStep(); STEPS.forEach((f,
 function autoQuality(dt) {
   if (!aq.auto || aq.off === ALL) return;
   if (game.paused || document.hidden) { game.fpsReset(1); return; }
+  if (game.revealing) { game.fpsReset(4); return; }          // the building film is heavy and short: it says nothing about the game
   if (dt > 0.25) return;
   if (aq.warm > 0) { aq.warm -= dt; return; }
   if (!aq.n && !aq.slow) aq.seen = 0;

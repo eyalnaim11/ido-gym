@@ -349,7 +349,7 @@ export async function setupGame(game) {
   function guideStep(dt) {
     const nx = nextPlan(), st = nx && stations.find(x => x.type === nx.id);
     guide.setTarget(tut.active ? tut.target() : st?.usePoint || null);
-    guide.update(dt, !!active || game.titleOn || game.photo || save.settings.path === false || busy || swimRace.active);
+    guide.update(dt, !!game.revealing || !!active || game.titleOn || game.photo || save.settings.path === false || busy || swimRace.active);
   }
   game.onStep = (dt, inp) => {
     if (game.paused) return;
@@ -445,6 +445,7 @@ function setupShop(game, { save, hud, coach, persist, stations, fadeDo, buildSta
   }
   async function buy(what) {
     if (what === 'house') {
+      if (busyUpgrade || game.revealing) return;
       const next = save.houseStage + 1, hs = HOUSE_STAGES[next];
       if (!hs || save.coins < hs.price || !house?.STAGES?.[next]) return;
       save.coins -= hs.price; save.houseStage = next; persist();
@@ -453,15 +454,16 @@ function setupShop(game, { save, hud, coach, persist, stations, fadeDo, buildSta
       game.fpsReset?.();
       await fadeDo(() => {});
       hud.fade(true);
-      await house.setStage(next);
+      const oldParts = game.moments.willFilm() ? [] : null; await house.setStage(next, oldParts);
       await buildStations();
       game.photos?.rebuild(); game.trophies?.rebuild();
       player.unlock(house.spawn.pos.clone(), house.spawn.rotY); rig.snapBehind();
       rebuildPlan(); game.guide?.reset();
+      if (oldParts && game.clock && (game.clock.tod < 0.3 || game.clock.tod > 0.64)) game.clock.set(0.36);      // building took days: he gets the new house in the morning, and the film is never dark
       house.update(0, game.time);                                  // the still mirrors take their picture before anything moves
-      game.fpsReset?.(8); game.moments.reveal(house.STAGES[next].filter(id => !before.includes(id)), next);
-      hud.fade(false); busyUpgrade = false;
-      hud.toast('הבית גדל!', 'big'); if (!coach.say('house_' + next)) coach.say('muscles_grew');
+      game.fpsReset?.(8); const finished = () => { hud.toast('הבית גדל!', 'big'); if (!coach.say('house_' + next)) coach.say('muscles_grew'); };
+      const filmed = game.moments.reveal(house.STAGES[next].filter(id => !before.includes(id)), next, oldParts || [], finished);
+      hud.fade(false); busyUpgrade = false; if (!filmed) finished();
       persist();
       return;
     }
@@ -475,7 +477,7 @@ function setupShop(game, { save, hud, coach, persist, stations, fadeDo, buildSta
   }
   let busyUpgrade = false;
   const open = () => {
-    if (game.paused || game.activeExercise() || busyUpgrade || game.titleOn) return;
+    if (game.paused || game.activeExercise() || busyUpgrade || game.revealing || game.titleOn) return;
     game.paused = 'shop'; render(); el.style.display = 'flex'; input.exitLock(); game.tutorial?.on('shop-open');
   };
   const close = () => { el.style.display = 'none'; game.paused = false; hud.coins(save.coins); input.requestLock(); game.tutorial?.on('shop-close'); };
@@ -543,6 +545,7 @@ function setupPhoto(game) {
   bar.style.display = 'none'; document.body.appendChild(bar);
   let on = false;
   const toggle = () => {
+    if (game.revealing) return;
     if (game.activeExercise() || game.paused || game.titleOn) return;
     on = !on; game.photo = on;
     hudEl.style.visibility = on ? 'hidden' : 'visible';
@@ -594,7 +597,7 @@ function setupClock(game, hud) {
   const tick = game.onStep;
   game.onStep = (dt, inp) => {
     tick(dt, inp);
-    if (game.paused) return;
+    if (game.paused || game.revealing) return;                      // the building film moves the sun itself
     const day = tod > 0.24 && tod < 0.78;
     tod = (tod + dt / (day ? 1020 : 180) * (day ? 0.54 : 0.46)) % 1;   // day ~17 min, night ~3 min
     if ((acc += dt) > 2) { acc = 0; applySky(tod); }                   // the sky/env update is costly: every 2 s

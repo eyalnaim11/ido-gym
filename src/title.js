@@ -17,7 +17,7 @@ export function createTitle(game, { onStart }) {
   const HERO = 15, AIR = 9, pos = new THREE.Vector3(), look = new THREE.Vector3(), right = new THREE.Vector3(), ray = new THREE.Vector3();
   // the first free side in front of him with room for the camera
   const feet = player.root.position.clone(), front = player.yaw + Math.PI;
-  const box = new THREE.Box3(); for (const id of house?.STAGES?.[house.stage] || []) if (!/^lot|yard/.test(id)) { const g = house.moduleGroup(id); if (g) box.expandByObject(g); }
+  const box = new THREE.Box3(); for (const id of house?.STAGES?.[house.stage] || []) if (!/^lot|yard|patio/.test(id)) { const g = house.moduleGroup(id); if (g) box.expandByObject(g); }
   const c = box.isEmpty() ? new THREE.Vector3(0, 1.5, 0) : box.getCenter(new THREE.Vector3()), size = box.isEmpty() ? new THREE.Vector3(14, 4, 10) : box.getSize(new THREE.Vector3());
   function shot() {
     const T = t % (HERO + AIR);

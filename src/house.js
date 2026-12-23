@@ -2,474 +2,16 @@
 //   const house = await createHouse({ scene, phys, renderer, quality });
 //   await house.setStage(1);  house.slots / spawn / navPoints / rooms / update(dt,t) / dispose()
 // Units: metres, +Y up, the house front faces +Z. Static geometry is merged per material inside each
-// module. Visible stairs have no colliders: each flight gets one invisible phys.addRamp().
 import * as THREE from 'three';
 import { castLite } from './shadowlite.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { addWind, matte, windUniforms } from './wind.js';
 import { createLawn } from './grass.js';
-
-// ------------------------------------------------------------------ layout constants
-const FL = 0.45, CEIL = 3.15, WTOP = 3.7, EAVE = 3.5, DOORH = 2.1;
-const IX0 = -7.2, IX1 = 7.2, IZ0 = -6.0, IZ1 = 4.0;      // interior box
-const EX0 = -7.4, EX1 = 7.4, EZ0 = -6.2, EZ1 = 4.2;      // outer box
-const HZ = -2.06, VX = 2.4;                               // partition centre lines (front band / back band, kitchen | bedroom)
-const DX = 5.4;                                           // front door / path / porch centre x
-const FRONT_DOOR = [4.9, 5.9], O_KITCHEN = [-0.8, 1.4], D_BED = [3.7, 4.7];
-const WIN_Y0 = FL + 0.9, WIN_Y1 = FL + DOORH;
-const LOT = 19.7;
-const INT_ENV = 0.3;                                      // sky environment light reaching interior surfaces (no occlusion in IBL, so keep it low; outdoors stay at 1.0)
-const GYM_DOOR = [0.2, 1.8], BACK_DOOR = [0.9, 1.9], BDX = 1.4;                      // stage 2: west doorway to the gym wing, kitchen back door
-const POOL = { x0: 11.8, x1: 17.8, z0: -2.3, z1: 1.2, top: 0.10, surf: 0.05, shallow: -0.65, deep: -1.35, sl0: 14.3, sl1: 15.8 };          // stage 3 pool basin (inside the walls)
-const POOL_HOLE = { x0: 11.5, x1: 18.5, z0: -3.0, z1: 1.5 };                           // ground cut out under the pool (outer walls 0.3 thick)
-const POOL_DECK = { x0: 10.3, x1: 19.2, z0: -4.6, z1: 2.7 };                           // tiled deck round the pool
-const POOL6 = { x0: 11.4, x1: 17.4, z0: -5.0, z1: 7.0, top: 0.10, surf: 0.05, shallow: -0.65, deep: -1.55, sl0: -1.4, sl1: 1.4 };          // stage 6 pool basin 12 x 6 m (long axis along z, shallow end north)
-const POOL6_HOLE = { x0: 11.0, x1: 18.0, z0: -5.5, z1: 7.5 };                          // ground cut out under it (on the 0.5 m grid of the lawn mesh)
-const POOL6_DECK = { x0: 9.6, x1: 18.95, z0: -8.0, z1: 10.0 };                         // wide stone deck round it
-const GX0 = -17.6, GZ0 = -8.0, GZ1 = 5.0;                                          // stage 2 gym wing interior (x from GX0 to EX0, z from GZ0 to GZ1)                                         // fence line
-const LOT_X0 = -42;                                        // stage 4: the west fence moves out to here (football pitch annex)
-const PITCH4 = { x0: -37, x1: -23, z0: -8, z1: 16, cx: -30, cz: 4 };      // stage 4 pitch playing area (14 x 24 m, long side along z)
-const TEXTURES = ['dirt_floor', 'leafy_grass', 'bark_brown_02', 'brown_planks_03', 'concrete_pavers_02', 'brushed_concrete_03', 'clay_roof_tiles_02',
-  'painted_plaster_wall', 'laminate_floor_02', 'herringbone_parquet', 'rubber_tiles', 'marble_01', 'oak_veneer_01', 'fabric_leather_01',
-  'fabric_pattern_07', 'white_plaster_02', 'rubberized_track'];
-
-// real scanned CC0 models (Poly Haven, 1k textures) in assets/models/<id>/model.gltf; indoor = lit with the low interior environment
-const MODELS = {
-  tree_olive_a: { indoor: false, file: 'model.glb', keepXZ: true }, tree_olive_far: { indoor: false, file: 'model.glb', keepXZ: true }, tree_olive_a_near: { indoor: false, file: 'model.glb', keepXZ: true }, lantern_head: { indoor: false, file: 'model.glb' },
-  shrub_02: { indoor: false }, shrub_03: { indoor: false }, shrub_04: { indoor: false }, fern_02: { indoor: false },
-  Ottoman_01: { indoor: true }, throw_pillows_01: { indoor: true }, lantern_chandelier_01: { indoor: true },
-  sofa_02: { indoor: true }, sofa_03: { indoor: true }, mid_century_lounge_chair: { indoor: true }, painted_wooden_sofa: { indoor: true }, Sofa_01: { indoor: true }, ArmChair_01: { indoor: true }, modern_arm_chair_01: { indoor: true }, coffee_table_round_01: { indoor: true }, modern_coffee_table_01: { indoor: true },
-  side_table_01: { indoor: true }, pachira_aquatica_01: { indoor: true }, calathea_orbifolia_01: { indoor: true }, potted_plant_04: { indoor: true }, anthurium_botany_01: { indoor: true },
-  painted_wooden_chair_01: { indoor: true }, WoodenTable_02: { indoor: true }, dining_table: { indoor: true }, SchoolDesk_01: { indoor: true }, SchoolChair_01: { indoor: true },
-  wooden_bookshelf_worn: { indoor: true }, painted_wooden_nightstand: { indoor: true }, Shelf_01: { indoor: true }, ceramic_vase_01: { indoor: true }, ceramic_vase_02: { indoor: true }, desk_lamp_arm_01: { indoor: true },
-};
-const rng32 = (seed) => () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
-const hash3 = (x, y, z) => { const s = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453; return s - Math.floor(s); };
-const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
-// a bare stretch of wall where the game may hang a framed photo: pos = frame centre ON the wall, normal points into the room
-const PS = (x, z, nx, nz, roomId, maxW, maxH, y = FL + 1.5) => ({ pos: new THREE.Vector3(x, y, z), normal: new THREE.Vector3(nx, 0, nz), roomId, maxW, maxH });
-const order = (o, x, y, z) => { const v = new THREE.Vector3(x, y, z); v.order = o; return v; };
-
-// ------------------------------------------------------------------ shared resources (textures, canvases)
-async function makeShared({ scene, phys, renderer, quality }) {
-  const loader = new THREE.TextureLoader();
-  const base = new URL('../assets/textures/', import.meta.url).href;
-  const anis = Math.min(quality?.anisotropy || 4, renderer?.capabilities?.getMaxAnisotropy?.() || 8);
-  const cache = new Map();
-  const load = async (path, srgb) => {
-    const t = await loader.loadAsync(base + path);
-    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = anis;
-    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-    return t;
-  };
-  await Promise.all(TEXTURES.map(async (n) => {
-    const [map, nor, rough] = await Promise.all([load(`${n}/diff.jpg`, true), load(`${n}/nor.jpg`, false), load(`${n}/rough.jpg`, false)]);
-    cache.set(n, { map, nor, rough });
-  }));
-  // models: loaded once, normalised (feet on y=0, centred on x/z), cloned per placement (geometry + materials are shared and never disposed per module)
-  const modelBase = new URL('../assets/models/', import.meta.url).href, gl = new GLTFLoader(), models = new Map();
-  await Promise.all(Object.entries(MODELS).map(async ([id, o]) => {
-    try {
-      const g = await gl.loadAsync(modelBase + id + '/' + (o.file || 'model.gltf')), root = g.scene; root.updateMatrixWorld(true);
-      // plants come as several variants side by side (..._a, _b, ...): split them into separate normalised objects (feet on y=0, centred)
-      const groups = new Map();
-      for (const ch of [...root.children]) { const k = (/_([a-f])$/.exec(ch.name) || [])[1] || '*'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(ch); }
-      const variants = [], mats = new Set();
-      for (const list of groups.values()) {
-        const vg = new THREE.Group(); list.forEach((c) => vg.add(c)); vg.updateMatrixWorld(true);
-        const box = new THREE.Box3().setFromObject(vg, true), c = box.getCenter(new THREE.Vector3());
-        vg.position.set(o.keepXZ ? 0 : -c.x, -box.min.y, o.keepXZ ? 0 : -c.z); const pivot = new THREE.Group(); pivot.add(vg); pivot.updateMatrixWorld(true);
-        const parts = [];
-        vg.traverse((m) => { if (m.isMesh) { m.userData.shared = true; mats.add(m.material); parts.push({ geo: m.geometry, mat: m.material, m: m.matrixWorld.clone() }); } });
-        variants.push({ pivot, size: box.getSize(new THREE.Vector3()), parts });
-      }
-      for (const m of mats) {
-        if (m.transmission > 0) { m.transmission = 0; m.transmissionMap = null; m.transparent = true; m.opacity = 0.4; m.depthWrite = false; }      // a transmissive material makes three.js render the whole scene a second time into a transmission buffer
-        for (const k of ['map', 'normalMap', 'metalnessMap', 'roughnessMap']) if (m[k]) m[k].anisotropy = anis;
-        if (m.metalnessMap && !m.aoMap) { m.aoMap = m.metalnessMap; m.aoMapIntensity = 1; }      // the packed ARM texture carries baked ambient occlusion in R
-        m.roughness = Math.max(m.roughness, 0.5); m.metalness = Math.min(m.metalness, 0.25);
-        if (m.alphaTest > 0 || m.userData.gltfExtensions === undefined && m.transparent === false && /shrub|fern|calathea|anthurium|pachira|potted/.test(id)) { m.alphaTest = Math.max(m.alphaTest, 0.5); m.transparent = false; m.depthWrite = true; }
-        m.side = THREE.DoubleSide;
-        if (!o.indoor && /tree|shrub|fern/.test(id)) addWind(m, /tree/.test(id) ? 'tree' : 'bush');
-      }
-      models.set(id, { variants, pivot: variants[0].pivot, size: variants[0].size, mats: [...mats], indoor: o.indoor });
-    } catch (e) { console.warn('model failed', id, e.message); }
-  }));
-  const S = {
-    scene, phys, renderer, quality, anis, models, interior: [], budget: { left: Math.max(0, (quality?.maxLights ?? 4) - 1) },
-    tex: (n) => { const t = cache.get(n); if (!t) throw new Error('texture not loaded: ' + n); return t; },
-    canvasTex(w, h, draw, srgb = true) {
-      const c = document.createElement('canvas'); c.width = w; c.height = h;
-      draw(c.getContext('2d'), w, h);
-      const t = new THREE.CanvasTexture(c); t.anisotropy = anis; if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-      return t;
-    },
-    envTex: () => scene.environment,
-    interiorEnv(m, k = 0.3) { m.envMap = scene.environment; m.envMapIntensity = k; S.interior.push(m); },
-    owned: [],
-    takeLight() { if (S.budget.left > 0) { S.budget.left--; return true; } return false; },
-  };
-  for (const m of models.values()) if (m.indoor) for (const mat of m.mats) S.interiorEnv(mat, INT_ENV);
-  // leaf texture (transparent card pattern for foliage)
-  S.leafTex = S.canvasTex(512, 512, (g, w, h) => {
-    const r = rng32(7);
-    g.clearRect(0, 0, w, h);
-    const greens = ['#2f5a1c', '#3d6d22', '#4b7d29', '#5a8a30', '#6a9a38', '#7aa843', '#3a6420'];
-    for (let i = 0; i < 1500; i++) {
-      const x = r() * w, y = r() * h, a = r() * Math.PI * 2, len = 16 + r() * 22, wd = 7 + r() * 8;
-      for (const ox of [-w, 0, w]) for (const oy of [-h, 0, h]) {
-        if (x + ox < -40 || x + ox > w + 40 || y + oy < -40 || y + oy > h + 40) continue;
-        g.save(); g.translate(x + ox, y + oy); g.rotate(a);
-        g.fillStyle = greens[Math.floor(r() * greens.length)];
-        g.beginPath(); g.moveTo(-len / 2, 0); g.quadraticCurveTo(0, -wd, len / 2, 0); g.quadraticCurveTo(0, wd, -len / 2, 0); g.fill();
-        g.strokeStyle = 'rgba(190,220,120,0.35)'; g.lineWidth = 1; g.beginPath(); g.moveTo(-len / 2, 0); g.lineTo(len / 2, 0); g.stroke();
-        g.restore();
-      }
-    }
-  });
-  S.leafTex.wrapS = S.leafTex.wrapT = THREE.RepeatWrapping;
-  // poster / picture atlas: 3 x 2 slots of 340 x 500 px (football posters = ball, goal, word; no clubs or players)
-  S.posterTex = S.canvasTex(1024, 1024, (g) => {
-    const slot = (i) => [(i % 3) * 340, Math.floor(i / 3) * 500];
-    const ball = (cx, cy, r) => {
-      g.fillStyle = '#f4f4f0'; g.beginPath(); g.arc(cx, cy, r, 0, 7); g.fill();
-      g.fillStyle = '#1c1c1c'; g.beginPath(); for (let k = 0; k < 5; k++) { const a = -Math.PI / 2 + k * Math.PI * 0.4; g[k ? 'lineTo' : 'moveTo'](cx + Math.cos(a) * r * 0.36, cy + Math.sin(a) * r * 0.36); } g.fill();
-      for (let k = 0; k < 5; k++) { const a = -Math.PI / 2 + k * Math.PI * 0.4 + Math.PI / 5; g.beginPath(); g.arc(cx + Math.cos(a) * r * 0.92, cy + Math.sin(a) * r * 0.92, r * 0.2, 0, 7); g.fill(); }
-      g.strokeStyle = 'rgba(0,0,0,0.35)'; g.lineWidth = 3; g.beginPath(); g.arc(cx, cy, r, 0, 7); g.stroke();
-    };
-    const rtl = (txt, x, y, px, col, shadow = true) => { g.direction = 'rtl'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `bold ${px}px "Arial Hebrew", Arial, sans-serif`; if (shadow) { g.fillStyle = 'rgba(0,0,0,0.5)'; g.fillText(txt, x + 3, y + 4); } g.fillStyle = col; g.fillText(txt, x, y); };
-    let [x0, y0] = slot(0);   // 0: ball on a pitch
-    let gr = g.createLinearGradient(0, y0, 0, y0 + 500); gr.addColorStop(0, '#1d6b34'); gr.addColorStop(1, '#0f4a22'); g.fillStyle = gr; g.fillRect(x0, y0, 340, 500);
-    g.strokeStyle = 'rgba(255,255,255,0.75)'; g.lineWidth = 4; g.strokeRect(x0 + 20, y0 + 20, 300, 460); g.beginPath(); g.moveTo(x0 + 20, y0 + 250); g.lineTo(x0 + 320, y0 + 250); g.stroke(); g.beginPath(); g.arc(x0 + 170, y0 + 250, 55, 0, 7); g.stroke();
-    ball(x0 + 170, y0 + 250, 62); rtl('כדורגל', x0 + 170, y0 + 85, 78, '#ffffff'); rtl('כל יום', x0 + 170, y0 + 430, 44, '#ffe27a');
-    [x0, y0] = slot(1);       // 1: goal with a ball
-    gr = g.createLinearGradient(0, y0, 0, y0 + 500); gr.addColorStop(0, '#8fc7ef'); gr.addColorStop(0.62, '#cfe8f7'); gr.addColorStop(0.62, '#2c7a3b'); gr.addColorStop(1, '#1d5a2b'); g.fillStyle = gr; g.fillRect(x0, y0, 340, 500);
-    g.strokeStyle = '#fff'; g.lineWidth = 8; g.strokeRect(x0 + 40, y0 + 150, 260, 150);
-    g.lineWidth = 1.5; g.strokeStyle = 'rgba(255,255,255,0.65)'; for (let i = 0; i <= 13; i++) { g.beginPath(); g.moveTo(x0 + 40 + i * 20, y0 + 150); g.lineTo(x0 + 40 + i * 20, y0 + 300); g.stroke(); } for (let i = 0; i <= 7; i++) { g.beginPath(); g.moveTo(x0 + 40, y0 + 150 + i * 21.4); g.lineTo(x0 + 300, y0 + 150 + i * 21.4); g.stroke(); }
-    ball(x0 + 215, y0 + 395, 38); rtl('גול!', x0 + 170, y0 + 85, 92, '#ffffff');
-    [x0, y0] = slot(2);       // 2: motivation
-    gr = g.createLinearGradient(0, y0, 0, y0 + 500); gr.addColorStop(0, '#16284f'); gr.addColorStop(1, '#0a1226'); g.fillStyle = gr; g.fillRect(x0, y0, 340, 500);
-    rtl('אני', x0 + 170, y0 + 130, 110, '#ffd54a'); rtl('יכול!', x0 + 170, y0 + 250, 110, '#ffffff');
-    g.fillStyle = '#ffd54a'; g.beginPath(); g.moveTo(x0 + 120, y0 + 340); g.lineTo(x0 + 220, y0 + 340); g.lineTo(x0 + 200, y0 + 410); g.lineTo(x0 + 140, y0 + 410); g.fill(); g.fillRect(x0 + 160, y0 + 410, 20, 30); g.fillRect(x0 + 135, y0 + 440, 70, 14);
-    [x0, y0] = slot(3);       // 3: mountains
-    gr = g.createLinearGradient(0, y0, 0, y0 + 500); gr.addColorStop(0, '#f5c784'); gr.addColorStop(0.5, '#f2e2c4'); gr.addColorStop(1, '#d9e6ea'); g.fillStyle = gr; g.fillRect(x0, y0, 340, 500);
-    g.fillStyle = '#f7ead0'; g.beginPath(); g.arc(x0 + 230, y0 + 170, 48, 0, 7); g.fill();
-    for (const [c, yb, h] of [['#8aa0b4', 330, 150], ['#5f7d92', 380, 130], ['#37566b', 440, 110]]) { g.fillStyle = c; g.beginPath(); g.moveTo(x0, y0 + yb + 40); for (let k = 0; k <= 8; k++) g.lineTo(x0 + k * 42.5, y0 + yb - (k % 2 ? h : h * 0.45) * (0.7 + 0.3 * Math.sin(k * 2.1))); g.lineTo(x0 + 340, y0 + 500); g.lineTo(x0, y0 + 500); g.fill(); }
-    [x0, y0] = slot(4);       // 4: sunset sea
-    gr = g.createLinearGradient(0, y0, 0, y0 + 500); gr.addColorStop(0, '#3b3f7a'); gr.addColorStop(0.45, '#e98a5b'); gr.addColorStop(0.5, '#f8c77a'); gr.addColorStop(0.5, '#2a5d82'); gr.addColorStop(1, '#10304a'); g.fillStyle = gr; g.fillRect(x0, y0, 340, 500);
-    g.fillStyle = '#ffe9a8'; g.beginPath(); g.arc(x0 + 170, y0 + 225, 46, Math.PI, 0); g.fill();
-    for (let k = 0; k < 14; k++) { g.fillStyle = `rgba(255,220,150,${0.5 - k * 0.03})`; g.fillRect(x0 + 170 - 40 + k * 2, y0 + 255 + k * 17, 80 - k * 4, 4); }
-    [x0, y0] = slot(5);       // 5: gym
-    g.fillStyle = '#111317'; g.fillRect(x0, y0, 340, 500); g.fillStyle = '#e8402a'; g.fillRect(x0, y0, 340, 14); g.fillRect(x0, y0 + 486, 340, 14);
-    rtl('אין קיצורי', x0 + 170, y0 + 120, 62, '#ffffff'); rtl('דרך', x0 + 170, y0 + 195, 62, '#ffffff');
-    g.fillStyle = '#c7ccd1'; g.fillRect(x0 + 100, y0 + 300, 140, 10); g.fillStyle = '#e8402a'; g.fillRect(x0 + 80, y0 + 270, 22, 70); g.fillRect(x0 + 238, y0 + 270, 22, 70); g.fillStyle = '#9aa0a6'; g.fillRect(x0 + 62, y0 + 282, 18, 46); g.fillRect(x0 + 260, y0 + 282, 18, 46);
-    rtl('כל יום קצת יותר חזק', x0 + 170, y0 + 410, 32, '#ffd54a', false);
-  });
-  S.posterRect = (i) => { const c = i % 3, r = Math.floor(i / 3); return [c * 340 / 1024, 1 - (r * 500 + 500) / 1024, (c * 340 + 340) / 1024, 1 - r * 500 / 1024]; };
-  // stage 2 gym banners (3 stacked 1024 x 340 strips): Hebrew motivation, no brands
-  S.gymPosterTex = S.canvasTex(1024, 1024, (g) => {
-    const txt = (t, x, y, px, col, sh = true) => { g.direction = 'rtl'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `bold ${px}px "Arial Hebrew", Arial, "Apple Color Emoji", sans-serif`; if (sh) { g.fillStyle = 'rgba(0,0,0,0.45)'; g.fillText(t, x + 4, y + 5); } g.fillStyle = col; g.fillText(t, x, y); };
-    let gr = g.createLinearGradient(0, 0, 1024, 0); gr.addColorStop(0, '#141922'); gr.addColorStop(1, '#2c1a14'); g.fillStyle = gr; g.fillRect(0, 0, 1024, 340);
-    g.fillStyle = '#ff7a1a'; g.fillRect(0, 0, 1024, 16); g.fillRect(0, 324, 1024, 16); txt('עוד חזרה אחת!', 512, 170, 150, '#ffffff');
-    gr = g.createLinearGradient(0, 340, 1024, 680); gr.addColorStop(0, '#0f2a4a'); gr.addColorStop(1, '#12335e'); g.fillStyle = gr; g.fillRect(0, 340, 1024, 340);
-    g.fillStyle = '#ffd54a'; g.fillRect(0, 340, 1024, 14); g.fillRect(0, 666, 1024, 14); txt('חזק יותר כל יום', 512, 510, 140, '#ffffff');
-    g.fillStyle = '#f2c230'; g.fillRect(0, 680, 1024, 340); txt('עידו 💪', 512, 850, 170, '#1a1a1a', false);
-  });
-  S.gymPosterRect = (i) => [0, 1 - (i + 1) * 340 / 1024, 1, 1 - i * 340 / 1024];
-  // football texture (plain white / black patches, no logos)
-  S.ballTex = S.canvasTex(512, 256, (g, w, h) => {
-    g.fillStyle = '#f2f2ee'; g.fillRect(0, 0, w, h);
-    const r = rng32(3);
-    g.fillStyle = '#1b1b1b';
-    const pent = (cx, cy, rad) => { g.beginPath(); for (let i = 0; i < 5; i++) { const a = -Math.PI / 2 + i * Math.PI * 2 / 5; g[i ? 'lineTo' : 'moveTo'](cx + Math.cos(a) * rad, cy + Math.sin(a) * rad); } g.closePath(); g.fill(); };
-    for (const [cx, cy] of [[64, 60], [192, 60], [320, 60], [448, 60], [128, 128], [256, 128], [384, 128], [0, 128], [512, 128], [64, 196], [192, 196], [320, 196], [448, 196]]) pent(cx, cy, 24);
-    g.strokeStyle = 'rgba(60,60,60,0.55)'; g.lineWidth = 2;
-    for (let i = 0; i < 40; i++) { g.beginPath(); g.moveTo(r() * w, r() * h); g.lineTo(r() * w, r() * h); g.globalAlpha = 0.07; g.stroke(); g.globalAlpha = 1; }
-  });
-  return S;
-}
-
-// ------------------------------------------------------------------ geometry builder (merges per material)
-function boxUV(g, tile, rot) {
-  const p = g.attributes.position, n = g.attributes.normal, uv = g.attributes.uv;
-  const tu = tile[0], tv = tile[1];
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    const ax = Math.abs(n.getX(i)), ay = Math.abs(n.getY(i)), az = Math.abs(n.getZ(i));
-    let u, v;
-    if (ay >= ax && ay >= az) { u = x; v = z; } else if (ax >= az) { u = z; v = y; } else { u = x; v = y; }
-    uv.setXY(i, (rot ? v : u) / tu, (rot ? u : v) / tv);
-  }
-  uv.needsUpdate = true;
-}
-
-const AO_TAGS = new Set(['sofa', 'tvcab', 'coffee', 'armchair', 'shelf', 'sideboard', 'counter', 'fridge', 'table', 'chair', 'bed', 'wardrobe', 'desk', 'nightstand', 'rack', 'towelstation', 'cooler', 'plant', 'lamp', 'sidetable', 'bin', 'plates', 'ball', 'bench', 'machine']);
-class Builder {
-  constructor(S, name) {
-    this.S = S; this.name = name;
-    this.group = new THREE.Group(); this.group.name = name;
-    this.mats = {}; this.buckets = {}; this.owned = []; this.ownTex = [];
-    this.colliders = []; this.obstacles = []; this.walls = []; this.steps = [];
-    this.cur = new THREE.Matrix4(); this.rot = 0; this.stack = [];
-    this._t = new THREE.Matrix4(); this._r = new THREE.Matrix4(); this._v = new THREE.Vector3();
-  }
-  mat(key, s = {}) {
-    if (s.basic) {          // flat translucent dark decals (fake contact shadows): vertex alpha, double sided, no depth write
-      const mb = new THREE.MeshBasicMaterial({ color: 0x000000, vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-      mb.userData.tile = [1, 1]; mb.userData.cast = false; mb.userData.receive = false; this.mats[key] = mb; this.owned.push(mb); return mb;
-    }
-    const m = new THREE.MeshStandardMaterial({ color: s.color ?? 0xffffff, roughness: s.rough ?? (s.tex ? 1 : 0.8), metalness: s.metal ?? 0 });
-    if (s.tex) {
-      const t = this.S.tex(s.tex);
-      m.map = t.map; m.normalMap = t.nor; if (!s.noRough) m.roughnessMap = t.rough;
-      m.normalScale.set(s.normal ?? 1, s.normal ?? 1);
-      if (s.noMap) m.map = null;
-    }
-    if (s.map) m.map = s.map;
-    if (s.vcol) m.vertexColors = true;
-    if (s.emissive !== undefined) { m.emissive.set(s.emissive); m.emissiveIntensity = s.ei ?? 1; }
-    if (s.transparent) { m.transparent = true; m.opacity = s.opacity ?? 0.5; m.depthWrite = false; }
-    if (s.alphaTest) m.alphaTest = s.alphaTest;
-    if (s.side) m.side = s.side;
-    if (s.envMap) { m.envMap = s.envMap; m.envMapIntensity = s.envK ?? 1; }
-    m.userData.tile = Array.isArray(s.tile) ? s.tile : [s.tile ?? 1, s.tile ?? 1];
-    m.userData.cast = s.cast !== false; m.userData.receive = s.receive !== false;
-    if (s.env === 'int') this.S.interiorEnv(m, (s.metal ?? 0) > 0.5 ? Math.min(s.envK ?? 0.45, 0.45) : Math.min(s.envK ?? INT_ENV, INT_ENV));
-    this.mats[key] = m; this.owned.push(m);
-    return m;
-  }
-  trackTex(t) { this.ownTex.push(t); return t; }
-  // the visible top of a stair tread (world x/z footprint + top height). Stairs have no colliders (one invisible ramp per flight),
-  // so the player's feet are put on these treads by foot IK (player.js) instead of floating on the ramp.
-  step(x0, x1, z0, z1, top, thick = 9) { this.steps.push([Math.min(x0, x1), Math.max(x0, x1), Math.min(z0, z1), Math.max(z0, z1), top, thick]); }       // thick = how far down the tread is solid (an open oak tread is a 5 cm plank, free air below)
-  push(x, y, z, ry = 0) {
-    this.stack.push({ m: this.cur.clone(), rot: this.rot });
-    this._t.makeTranslation(x, y, z); this._r.makeRotationY(ry);
-    this.cur.multiply(this._t).multiply(this._r); this.rot += ry;
-  }
-  pop() { const s = this.stack.pop(); this.cur.copy(s.m); this.rot = s.rot; }
-  add(key, geo, o = {}) {
-    const m = this.mats[key]; if (!m) throw new Error('builder ' + this.name + ': no material ' + key);
-    const g = geo.index ? geo.toNonIndexed() : geo.clone();
-    geo.dispose();
-    const mat4 = new THREE.Matrix4().copy(this.cur); if (o.m) mat4.multiply(o.m);
-    g.applyMatrix4(mat4);
-    for (const n of Object.keys(g.attributes)) if (n !== 'position' && n !== 'normal' && n !== 'uv' && !(n === 'color' && m.vertexColors)) g.deleteAttribute(n);
-    if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
-    if (o.uv === 'keep') {
-      if (o.uvScale) { const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * o.uvScale[0], uv.getY(i) * o.uvScale[1]); }
-    } else boxUV(g, m.userData.tile, o.rot);
-    if (m.vertexColors && !g.attributes.color) {
-      const c = o.color ? new THREE.Color(o.color) : new THREE.Color(1, 1, 1), a = new Float32Array(g.attributes.position.count * 3);
-      for (let i = 0; i < g.attributes.position.count; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; }
-      g.setAttribute('color', new THREE.BufferAttribute(a, 3));
-    }
-    if (o.crown) {      // tree crown: normals and brightness follow the whole crown, not each little clump (reads as one big lit volume)
-      const c = o.crown, p = g.attributes.position, n = g.attributes.normal, col = g.attributes.color;
-      for (let i = 0; i < p.count; i++) {
-        const dx = p.getX(i) - c.x, dy = p.getY(i) - c.y, dz = p.getZ(i) - c.z, len = Math.hypot(dx, dy, dz) || 1;
-        const nx = n.getX(i) * 0.3 + dx / len * 0.7, ny = n.getY(i) * 0.3 + dy / len * 0.7 + 0.12, nz = n.getZ(i) * 0.3 + dz / len * 0.7, nl = Math.hypot(nx, ny, nz) || 1;
-        n.setXYZ(i, nx / nl, ny / nl, nz / nl);
-        if (col) { const h = Math.max(-1, Math.min(1, dy / c.R)), d = Math.min(1.25, len / c.R), k = 0.26 + 0.5 * (h * 0.5 + 0.5) + 0.42 * d * d, hue = c.hue ?? 1; col.setXYZ(i, Math.min(1.3, k * hue * 0.97), Math.min(1.3, k), Math.min(1.3, k * 0.8 / hue)); }
-      }
-    }
-    (this.buckets[key] ||= []).push(g);
-    return g;
-  }
-  // box with its bottom-centre at (cx, y0, cz); o.ry yaw, o.r corner radius
-  box(key, cx, y0, cz, w, h, d, o = {}) {
-    const geo = o.r ? new RoundedBoxGeometry(w, h, d, 2, Math.min(o.r, w / 2 - 1e-3, h / 2 - 1e-3, d / 2 - 1e-3)) : new THREE.BoxGeometry(w, h, d);
-    const m = new THREE.Matrix4().makeTranslation(cx, y0 + h / 2, cz);
-    if (o.ry) m.multiply(new THREE.Matrix4().makeRotationY(o.ry));
-    if (o.rx) m.multiply(new THREE.Matrix4().makeRotationX(o.rx));
-    if (o.rz) m.multiply(new THREE.Matrix4().makeRotationZ(o.rz));
-    return this.add(key, geo, { ...o, m });
-  }
-  cyl(key, cx, y0, cz, rTop, rBot, h, seg = 16, o = {}) {
-    const m = new THREE.Matrix4().makeTranslation(cx, y0 + h / 2, cz);
-    if (o.rx) m.multiply(new THREE.Matrix4().makeRotationX(o.rx));
-    if (o.rz) m.multiply(new THREE.Matrix4().makeRotationZ(o.rz));
-    return this.add(key, new THREE.CylinderGeometry(rTop, rBot, h, seg), { ...o, m });
-  }
-  sph(key, cx, cy, cz, r, o = {}) {
-    const m = new THREE.Matrix4().makeTranslation(cx, cy, cz);
-    if (o.sx || o.sy || o.sz) m.multiply(new THREE.Matrix4().makeScale(o.sx ?? 1, o.sy ?? 1, o.sz ?? 1));
-    return this.add(key, new THREE.SphereGeometry(r, o.ws ?? 16, o.hs ?? 12), { ...o, m });
-  }
-  // flat quad on a wall/surface; uvRect = [u0,v0,u1,v1]; faces +Z in local space, rotated by ry/rx
-  quad(key, cx, cy, cz, w, h, o = {}) {
-    const g = new THREE.PlaneGeometry(w, h);
-    if (o.uvRect) { const [u0, v0, u1, v1] = o.uvRect, uv = g.attributes.uv; uv.setXY(0, u0, v1); uv.setXY(1, u1, v1); uv.setXY(2, u0, v0); uv.setXY(3, u1, v0); }
-    const m = new THREE.Matrix4().makeTranslation(cx, cy, cz);
-    if (o.ry) m.multiply(new THREE.Matrix4().makeRotationY(o.ry));
-    if (o.rx) m.multiply(new THREE.Matrix4().makeRotationX(o.rx));
-    return this.add(key, g, { ...o, m, uv: 'keep' });
-  }
-  world(x, y, z) { return this._v.set(x, y, z).applyMatrix4(this.cur).clone(); }
-  // static collider: bottom-centre local coords, full sizes
-  col(cx, y0, cz, w, h, d, tag = 'static') {
-    const p = this.world(cx, y0 + h / 2, cz);
-    const c = this.S.phys.addBox([p.x, p.y, p.z], [w / 2, h / 2, d / 2], this.rot, tag);
-    this.colliders.push(c);
-    this.obstacles.push({ x: p.x, z: p.z, hx: w / 2, hz: d / 2, ry: this.rot, y0: p.y - h / 2, y1: p.y + h / 2, tag });
-    if (AO_TAGS.has(tag)) this.aoRect(cx, y0 + 0.005, cz, w + 0.02, d + 0.02, 0, Math.min(0.3, 0.1 + Math.min(w, d) * 0.2), 0.5);
-    return c;
-  }
-  colCyl(cx, y0, cz, r, h, tag = 'static') {
-    const p = this.world(cx, y0 + h / 2, cz);
-    const c = this.S.phys.addCylinder([p.x, p.y, p.z], h / 2, r, tag);
-    this.colliders.push(c);
-    this.obstacles.push({ x: p.x, z: p.z, hx: r, hz: r, ry: 0, y0: p.y - h / 2, y1: p.y + h / 2, tag, round: true });
-    if (AO_TAGS.has(tag)) this.aoRect(cx, y0 + 0.005, cz, r * 2, r * 2, 0, 0.14, 0.45);
-    return c;
-  }
-  // soft dark ring around a footprint on the floor (contact shadow) and soft strips along wall bases / ceiling edges
-  aoRect(cx, y, cz, w, d, ry, m = 0.28, a = 0.42) {
-    if (!this.mats.ao) return;
-    const hw = w / 2, hd = d / 2, pos = [], col = [], idx = [];
-    for (const [x, z] of [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]]) { pos.push(x, 0, z); col.push(0, 0, 0, a); }
-    for (const [x, z] of [[-hw - m, -hd - m], [hw + m, -hd - m], [hw + m, hd + m], [-hw - m, hd + m]]) { pos.push(x, 0, z); col.push(0, 0, 0, 0); }
-    for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; idx.push(i, j, 4 + j, i, 4 + j, 4 + i); }
-    idx.push(0, 1, 2, 0, 2, 3);
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 4)); g.setIndex(idx);
-    this.add('ao', g, { m: new THREE.Matrix4().makeTranslation(cx, y, cz).multiply(new THREE.Matrix4().makeRotationY(ry)), uv: 'keep' });
-  }
-  aoStrip(x0, z0, x1, z1, nx, nz, depth, y, a) {
-    if (!this.mats.ao) return;
-    const pos = [x0, y, z0, x1, y, z1, x1 + nx * depth, y, z1 + nz * depth, x0 + nx * depth, y, z0 + nz * depth], col = [0, 0, 0, a, 0, 0, 0, a, 0, 0, 0, 0, 0, 0, 0, 0];
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 4)); g.setIndex([0, 1, 2, 0, 2, 3]);
-    this.add('ao', g, { uv: 'keep' });
-  }
-  // a scanned model, local coordinates (bottom centre): o.variant, o.scale (number or [x,y,z]), o.fit = [w, d] target footprint, o.tag = add a box collider
-  model(id, x, y, z, ry = 0, o = {}) {
-    const mo = this.S.models.get(id); if (!mo) return null;
-    const v = mo.variants[(o.variant ?? 0) % mo.variants.length];
-    let sc = o.scale ?? 1; if (o.fit) sc = Math.min(o.fit[0] / v.size.x, o.fit[1] / v.size.z);
-    const sv = Array.isArray(sc) ? sc : [sc, sc, sc];
-    const c = v.pivot.clone(true), p = this.world(x, y, z);
-    c.scale.set(...sv); c.position.copy(p); c.rotation.y = this.rot + ry;
-    c.traverse((m) => { if (m.isMesh) { m.castShadow = o.cast !== false; m.receiveShadow = true; } });
-    this.group.add(c);
-    const w = v.size.x * sv[0], h = v.size.y * sv[1], d = v.size.z * sv[2];
-    if (o.tag) { const q = Math.abs(Math.sin(ry)) > 0.7; this.col(x, y, z, q ? d : w, o.colH ?? h, q ? w : d, o.tag); }
-    return { w, h, d };
-  }
-  // many copies of one model variant as InstancedMesh (outdoor planting): list = [{ x, y?, z, ry?, s? }] in world coordinates
-  instances(id, variant, list, o = {}) {
-    const mo = this.S.models.get(id); if (!mo || !list.length) return;
-    const v = mo.variants[variant % mo.variants.length], q = new THREE.Matrix4(), t = new THREE.Matrix4(), col = new THREE.Color();
-    for (const part of v.parts) {
-      const im = new THREE.InstancedMesh(part.geo, part.mat, list.length);
-      list.forEach((it, i) => {
-        const sy = (it.s ?? 1) * (it.sy ?? 1); if (it.q) q.makeRotationFromQuaternion(it.q).scale(new THREE.Vector3(it.s ?? 1, sy, it.s ?? 1)); else q.makeRotationY(it.ry ?? 0).scale(new THREE.Vector3(it.s ?? 1, sy, it.s ?? 1)); t.makeTranslation(it.x, it.y ?? 0, it.z);
-        im.setMatrixAt(i, t.multiply(q).multiply(part.m));
-        if (!o.noTint) { const k = 0.8 + (hash3(it.x * 3.1, it.z * 1.7, 5) * 0.35); col.setRGB(k, k, k); im.setColorAt(i, col); }
-      });
-      im.castShadow = o.cast !== false; im.receiveShadow = true; im.frustumCulled = false; im.userData.shared = true; im.name = this.name + ':inst:' + id;
-      this.group.add(im); if (im.castShadow && part.geo.index?.count > 90000) castLite(im);
-    }
-  }
-  light(l) { this.group.add(l); this.lights = this.lights || []; this.lights.push(l); return l; }
-  finish() {
-    for (const [key, list] of Object.entries(this.buckets)) {
-      const merged = list.length === 1 ? list[0] : mergeGeometries(list, false);
-      if (!merged) throw new Error('merge failed for ' + this.name + '/' + key);
-      if (list.length > 1) list.forEach((g) => g.dispose());
-      const m = this.mats[key];
-      const mesh = new THREE.Mesh(merged, m);
-      mesh.name = this.name + ':' + key;
-      mesh.castShadow = m.userData.cast; mesh.receiveShadow = m.userData.receive;
-      this.group.add(mesh);
-    }
-    this.buckets = {};
-    return this.group;
-  }
-  dispose() {
-    this.group.traverse((o) => { if (o.geometry && !o.userData.shared) o.geometry.dispose(); if (o.isInstancedMesh) o.dispose(); });
-    this.owned.forEach((m) => { const i = this.S.interior.indexOf(m); if (i >= 0) this.S.interior.splice(i, 1); m.dispose(); });
-    this.ownTex.forEach((t) => t.dispose());
-  }
-}
-
-// wall run with openings. axis 'x': runs along x at z=c; 'z': runs along z at x=c.
-// skins: [{ off, th, mat, s0?, s1?, y0?, skirt? }]  openings: [{ a, b, y0, y1, kind: 'door'|'open'|'window' }]
-function wallRun(b, o) {
-  const { axis, c, s0, s1, y0, y1, t } = o, SB = o.base ?? FL, STOP = o.top ?? CEIL;
-  const ops = (o.openings || []).slice().sort((p, q) => p.a - q.a);
-  const mk = (sa, sb, ya, yb, off, th, key) => {
-    if (sb - sa < 1e-4 || yb - ya < 1e-4) return;
-    const sm = (sa + sb) / 2, len = sb - sa, h = yb - ya;
-    if (axis === 'x') b.box(key, sm, ya, c + off, len, h, th); else b.box(key, c + off, ya, sm, th, h, len);
-  };
-  for (const sk of o.skins) {
-    const a0 = Math.max(s0, sk.s0 ?? s0), a1 = Math.min(s1, sk.s1 ?? s1), ys = sk.y0 ?? y0;
-    let cur = a0;
-    for (const op of ops) {
-      const oa = Math.max(op.a, a0), ob = Math.min(op.b, a1);
-      if (ob <= oa) continue;
-      mk(cur, oa, ys, y1, sk.off, sk.th, sk.mat);
-      mk(oa, ob, ys, op.y0, sk.off, sk.th, sk.mat);
-      mk(oa, ob, op.y1, y1, sk.off, sk.th, sk.mat);
-      cur = ob;
-    }
-    mk(cur, a1, ys, y1, sk.off, sk.th, sk.mat);
-    if (sk.skirt) {   // skirting board on the room-side face, skipped across doorways
-      const face = sk.off + Math.sign(sk.off) * (sk.th / 2 + 0.01);
-      let sc = a0;
-      const nrm = Math.sign(sk.off), fc = c + sk.off + nrm * sk.th / 2;      // room-facing wall surface (perpendicular coordinate)
-      const strip = (sa, sb, depth, y, al) => { if (sb - sa > 0.02) { if (axis === 'x') b.aoStrip(sa, fc, sb, fc, 0, nrm, depth, y, al); else b.aoStrip(fc, sa, fc, sb, nrm, 0, depth, y, al); } };
-      for (const op of ops.filter((p) => p.kind !== 'window')) {
-        const oa = Math.max(op.a, a0), ob = Math.min(op.b, a1);
-        if (ob <= oa) continue;
-        mk(sc, oa, SB, SB + 0.11, face, 0.02, 'trim'); strip(sc, oa, 0.55, SB + 0.004, 0.4); sc = ob;
-      }
-      mk(sc, a1, SB, SB + 0.11, face, 0.02, 'trim'); strip(sc, a1, 0.55, SB + 0.004, 0.4);
-      strip(a0, a1, 0.45, STOP - 0.004, 0.3);
-    }
-  }
-  // colliders: solid across windows, cut at doorways, lintel above them
-  const cut = ops.filter((p) => p.kind !== 'window');
-  const cy0 = o.collY0 ?? y0, mc = (sa, sb, ya, yb) => {
-    if (sb - sa < 0.02 || yb - ya < 0.02) return;
-    const sm = (sa + sb) / 2, len = sb - sa;
-    if (axis === 'x') b.col(sm, ya, c, len, yb - ya, t, 'wall'); else b.col(c, ya, sm, t, yb - ya, len, 'wall');
-  };
-  let cur = s0;
-  const seg = (sa, sb) => { if (sb - sa > 0.02) b.walls.push(axis === 'x' ? { ax: sa, az: c, bx: sb, bz: c, y0: cy0, y1 } : { ax: c, az: sa, bx: c, bz: sb, y0: cy0, y1 }); };
-  for (const op of cut) { mc(cur, op.a, cy0, y1); seg(cur, op.a); mc(op.a, op.b, op.y1, y1); cur = op.b; }
-  mc(cur, s1, cy0, y1); seg(cur, s1);
-}
-
-// trim around a doorway / opening (liners + architraves) and window frames with glass
-function openingTrim(b, o, op) {
-  const { axis, c, t } = o, a = op.a, bb = op.b, y0 = op.y0, y1 = op.y1, w = bb - a;
-  const P = (s, y, p, ws, h, dp) => { if (axis === 'x') b.box('trim', s, y, c + p, ws, h, dp); else b.box('trim', c + p, y, s, dp, h, ws); };
-  if (op.kind !== 'window') {
-    const jw = 0.07;
-    P(a + 0.01, y0, 0, 0.02, y1 - y0, t); P(bb - 0.01, y0, 0, 0.02, y1 - y0, t); P((a + bb) / 2, y1 - 0.02, 0, w, 0.02, t);
-    for (const side of [-1, 1]) {
-      const p = side * (t / 2 + 0.01);
-      P(a - jw / 2, y0, p, jw, y1 - y0 + 0.07, 0.02); P(bb + jw / 2, y0, p, jw, y1 - y0 + 0.07, 0.02); P((a + bb) / 2, y1, p, w + jw * 2, 0.07, 0.02);
-    }
-    return;
-  }
-  const fw = 0.06, dpt = 0.1;
-  P(a + fw / 2, y0, 0, fw, y1 - y0, dpt); P(bb - fw / 2, y0, 0, fw, y1 - y0, dpt);
-  P((a + bb) / 2, y0, 0, w, fw, dpt); P((a + bb) / 2, y1 - fw, 0, w, fw, dpt);
-  P((a + bb) / 2, y0, 0, 0.04, y1 - y0, dpt - 0.02);                       // mullion
-  P((a + bb) / 2, y0 + (y1 - y0) * 0.62, 0, w, 0.04, dpt - 0.02);          // transom
-  // glass
-  if (axis === 'x') b.box('glass', (a + bb) / 2, y0 + fw, c, w - fw * 2, y1 - y0 - fw * 2, 0.012); else b.box('glass', c, y0 + fw, (a + bb) / 2, 0.012, y1 - y0 - fw * 2, w - fw * 2);
-  // sills: outside (stone) and inside (board)
-  const ex = o.ext;
-  const sillOut = ex * (t / 2 + 0.04), sillIn = -ex * (t / 2 + 0.03);
-  if (axis === 'x') { b.box('plinth', (a + bb) / 2, y0 - 0.04, c + sillOut, w + 0.16, 0.05, 0.1, { r: 0.01 }); b.box('trim', (a + bb) / 2, y0 - 0.025, c + sillIn, w + 0.1, 0.035, 0.1, { r: 0.008 }); }
-  else { b.box('plinth', c + sillOut, y0 - 0.04, (a + bb) / 2, 0.1, 0.05, w + 0.16, { r: 0.01 }); b.box('trim', c + sillIn, y0 - 0.025, (a + bb) / 2, 0.1, 0.035, w + 0.1, { r: 0.008 }); }
-}
-
-// @@MODULES-START
+import { living, kitchen } from './rooms-day.js';
+import { guestRoom, upperRooms } from './rooms-up.js';
+import { topFloor } from './rooms-top.js';
+import { villaShell, villaUp, villaPatio, PATIO } from './villa.js';
+import { villaGarden } from './garden.js';
+import { villaMats, villaNight, makeShared, Builder, wallRun, openingTrim, stdMats, pendant, ceilingLight, poster, plant, plantModel, sofa, shelfUnit, makeBall, addMirror, makeCapture, trophy, armchair, chair, cabRun, drape, rod, FL, CEIL, WTOP, EAVE, DOORH, IX0, IX1, IZ0, IZ1, EX0, EX1, EZ0, EZ1, HZ, VX, DX, FRONT_DOOR, O_KITCHEN, D_BED, WIN_Y0, WIN_Y1, LOT, INT_ENV, GYM_DOOR, BACK_DOOR, BDX, POOL, POOL_HOLE, POOL_DECK, POOL6, POOL6_HOLE, POOL6_DECK, GX0, GZ0, GZ1, LOT_X0, PITCH4, rng32, hash3, V3, PS, order, FU, CU, WTOP_U, EAVE_U, F3, C3, W3, ZS3, ST3_BIAS, ST3_T, ST3_R, ST3_Z0, ST3_Z1, ST_R, ST_T, W1X, noCast } from './housekit.js';
 
 // ================================================================== MODULE: lot (ground, fence, gate, path, trees)
 function leafClump(b, cx, cy, cz, r, seed, sy = 0.85, crown = null) {
@@ -839,7 +381,7 @@ function modLot(S, o2 = {}) {
   b.mat('leaves', { map: S.leafTex, color: 0xe0f2b0, alphaTest: 0.45, side: THREE.DoubleSide, rough: 0.9, vcol: true, cast: false });
   b.mat('leafcore', { color: 0x1d3414, rough: 1, cast: false });
   b.mat('fence', { tex: 'brown_planks_03', tile: [1.1, 1.1], color: 0xffffff, vcol: true });      // fence boards + posts + gate in one draw call (vertex colours)
-  b.mat('pavers', { tex: 'concrete_pavers_02', tile: [1.5, 1.5], color: 0xd6cfc4, cast: false });
+  b.mat('pavers', A ? { tex: 'stone_tile_wall', tile: [3.2, 3.2], color: 0xfff4e4, cast: false, normal: 0.7 } : { tex: 'concrete_pavers_02', tile: [1.5, 1.5], color: 0xd6cfc4, cast: false });
   b.mat('metal', { color: 0x777a7c, metal: 0.85, rough: 0.4 });
   if (A) {
     let ashlar = null;
@@ -912,40 +454,38 @@ function modLot(S, o2 = {}) {
     const n = Math.max(1, Math.round(len / 2.4));
     for (let i = 0; i <= n; i++) { const t = i / n, px = x0 + (x1 - x0) * t, pz = z0 + (z1 - z0) * t; b.box('fence', px, 0, pz, 0.13, 1.35, 0.13, {color: 0xa8957e}); b.box('fence', px, 1.35, pz, 0.17, 0.04, 0.17, {color: 0xa8957e}); }
   };
-  run(X0, -LOT, LOT, -LOT); run(X0, -LOT, X0, LOT); run(LOT, -LOT, LOT, LOT);
-  run(X0, LOT, gateA - 0.08, LOT); run(gateB + 0.08, LOT, LOT, LOT);
+  if (!A) { run(X0, -LOT, LOT, -LOT); run(X0, -LOT, X0, LOT); run(LOT, -LOT, LOT, LOT); run(X0, LOT, gateA - 0.08, LOT); run(gateB + 0.08, LOT, LOT, LOT); }
   if (!A) for (const gx of [gateA - 0.05, gateB + 0.05]) { b.box('fence', gx, 0, LOT, 0.2, 1.6, 0.2, { r: 0.01, color: 0xa8957e }); b.box('fence', gx, 1.6, LOT, 0.26, 0.05, 0.26, {color: 0xa8957e}); }
-  if (A) {           // stage 4: lit stone pillars at the gate and along the street side of the fence (lantern on top)
-    const pillar = (x, z, w, h) => { b.box('stoneP', x, 0, z, w, h, w, { r: 0.01 }); b.box('stoneP', x, h, z, w + 0.12, 0.09, w + 0.12); T.lan.push({ x, y: h + 0.09, z, s: w * 1.25 }); b.col(x, 0, z, w, h, w, 'post'); };      // a scanned black street lantern (Poly Haven street_lamp_01 head) with a lit bulb on top
-    if (EST) for (const gx of [gateA - 0.35, gateB + 0.35]) pillar(gx, LOT, 0.7, 2.5); else for (const gx of [gateA - 0.05, gateB + 0.05]) pillar(gx, LOT, 0.5, 2.0);
-    for (let x = X0 + 4; x < LOT - 2; x += 7) if (Math.abs(x - 5.4) > 4) pillar(x, LOT, 0.4, 1.7);
+  if (!A) {
+    b.box('fence', gateA - 0.07, 0.2, LOT - 0.8, 0.045, 0.95, 1.5, { color: 0xc9b9a2 });                      // open gate leaf, swung inward
+    b.box('fence', gateA - 0.07, 0.35, LOT - 0.8, 0.07, 0.07, 1.5, {color: 0xa8957e}); b.box('fence', gateA - 0.07, 0.95, LOT - 0.8, 0.07, 0.07, 1.5, {color: 0xa8957e});
   }
-  b.box('fence', gateA - 0.07, 0.2, LOT - 0.8, 0.045, 0.95, 1.5, { color: 0xc9b9a2 });                      // open gate leaf, swung inward
-  b.box('fence', gateA - 0.07, 0.35, LOT - 0.8, 0.07, 0.07, 1.5, {color: 0xa8957e}); b.box('fence', gateA - 0.07, 0.95, LOT - 0.8, 0.07, 0.07, 1.5, {color: 0xa8957e});
   b.col((X0 + LOT) / 2, 0, -LOT, LOT - X0, 1.2, 0.2, 'fence'); b.col(X0, 0, 0, 0.2, 1.2, 40, 'fence'); b.col(LOT, 0, 0, 0.2, 1.2, 40, 'fence');
   b.col((X0 + gateA) / 2, 0, LOT, gateA - X0, 1.2, 0.2, 'fence'); b.col((LOT + gateB) / 2, 0, LOT, LOT - gateB, 1.2, 0.2, 'fence');
   b.col(gateA - 0.07, 0, LOT - 0.8, 0.07, 1.1, 1.5, 'gate');
   for (const s of [[X0, -LOT, LOT, -LOT], [X0, LOT, gateA, LOT], [gateB, LOT, LOT, LOT]]) b.walls.push({ ax: s[0], az: s[1], bx: s[2], bz: s[3] });
   b.walls.push({ ax: X0, az: -LOT, bx: X0, bz: LOT }, { ax: LOT, az: -LOT, bx: LOT, bz: LOT });
 
+  // stages 4-6: the villa's modern garden (garden.js)
+  const GT = A ? [EST ? [15.9, 14.2] : [13.8, 13.5], [-13.5, 16.8], ...(EST ? [[-6.5, 14.2], [-2.8, 16.8], [-17.0, 15.2]] : [[17.0, 10.0]])] : [];
+  const VG = A ? villaGarden(b, S, T, { lvl: EST ? 6 : o2.trk5 ? 5 : 4, X0, gateA, gateB, trees: GT }) : null;
   // stone path + paved apron at the steps
-  b.box('pavers', DX, 0, 13.5, 1.6, 0.03, 12.5);
-  b.box('pavers', DX, 0, 7.55, 2.2, 0.03, 0.8);
+  if (!A) { b.box('pavers', DX, 0, 13.5, 1.6, 0.03, 12.5); b.box('pavers', DX, 0, 7.55, 2.2, 0.03, 0.8); }
   b.mat('iron', { color: 0x1b1c1e, metal: 0.2, rough: 0.55 });
   // black garden lanterns on slim posts along the path (stage 6 has its own bollards)
-  if (!EST) for (const [x, z] of [[4.05, 9.4], [6.75, 12.6], [4.05, 15.8]]) { b.box('iron', x, 0, z, 0.2, 0.05, 0.2, { r: 0.01 }); b.cyl('iron', x, 0.05, z, 0.028, 0.036, 1.3, 12); T.lan.push({ x, y: 1.35, z, s: 0.5 }); b.col(x, 0, z, 0.16, 1.6, 0.16, 'post'); }
+  if (!A) for (const [x, z] of [[4.05, 9.4], [6.75, 12.6], [4.05, 15.8]]) { b.box('iron', x, 0, z, 0.2, 0.05, 0.2, { r: 0.01 }); b.cyl('iron', x, 0.05, z, 0.028, 0.036, 1.3, 12); T.lan.push({ x, y: 1.35, z, s: 0.5 }); b.col(x, 0, z, 0.16, 1.6, 0.16, 'post'); }
 
   // trees and bushes
-  if (!A) addTree(b, T, -12.5, 11, 1.1, 21); addTree(b, T, 13.8, 13.5, 1.25, 22);
+  if (!A) addTree(b, T, -12.5, 11, 1.1, 21); addTree(b, T, EST ? 15.9 : 13.8, EST ? 14.2 : 13.5, 1.25, 22);
   if (!G) { addTree(b, T, -13.8, -11, 1.2, 23); addTree(b, T, 12.8, -12.5, 1.15, 24); addTree(b, T, -14.5, 1.5, 1.0, 25); }
   if (!PL) addTree(b, T, 14.2, -2.5, 1.05, 26);
-  if (G) { addTree(b, T, EST ? 17.6 : 17.0, EST ? 13.2 : 10.0, 1.1, 27); if (!A) addTree(b, T, PL ? -16.9 : -18.2, 12.5, 1.0, 28); }
+  if (G) { if (!EST) addTree(b, T, 17.0, 10.0, 1.1, 27); if (!A) addTree(b, T, PL ? -16.9 : -18.2, 12.5, 1.0, 28); }
   if (A) { addTree(b, T, -13.5, 16.8, 1.0, 28); addTree(b, T, -40.0, -16.2, 1.15, 29); addTree(b, T, -40.2, 16.5, 1.1, 30); addTree(b, T, -21.5, -16.0, 1.0, 31); for (const z of [-11, 3, 13]) T.a.push({ x: X0 + 1.5, y: -0.03, z, ry: z, s: 0.8 }); addTree(b, T, -18.0, -17.0, 0.8, 46); }
-  for (const [x, z, sc, sd] of [...(EST ? [] : [[1.6, 17.0, 0.8, 41]]), [9.2, 17.0, 0.7, 42], [18.0, 16.8, 0.8, 43], [18.0, -17.0, 0.8, 44], ...(A ? [] : [[-18.0, 16.8, 0.8, 45], [-18.0, -17.0, 0.8, 46]])]) addTree(b, T, x, z, sc, sd);
-  if (EST) for (const [x, z, sc, sd] of [[-6.5, 14.2, 1.1, 47], [-2.8, 16.8, 1.0, 48], [-17.0, 15.2, 1.0, 49], [11.6, 17.4, 0.9, 50]]) addTree(b, T, x, z, sc, sd);
+  for (const [x, z, sc, sd] of [...(A ? [] : [[1.6, 17.0, 0.8, 41]]), ...(EST ? [] : [[9.2, 17.0, 0.7, 42]]), [18.0, 16.8, 0.8, 43], [18.0, -17.0, 0.8, 44], ...(A ? [] : [[-18.0, 16.8, 0.8, 45], [-18.0, -17.0, 0.8, 46]])]) addTree(b, T, x, z, sc, sd);
+  if (EST) for (const [x, z, sc, sd] of [[-6.5, 14.2, 1.1, 47], [-2.8, 16.8, 1.0, 48], [-17.0, 15.2, 1.0, 49]]) addTree(b, T, x, z, sc, sd);
   addHorizon(b, T, { x0: X0, x1: LOT, z0: -LOT, z1: LOT }, rng32(5));
   plantTrees(b, T);
-  for (const [x, z, s] of [[-6.6, 5.6, 1.0], [-3.1, 5.6, 1.1], [0.2, 5.65, 1.0], [2.4, 5.6, 0.9], [8.6, 5.7, 1.0], [-17.5, 12, 1.2], [17.5, -8, 1.2], [-17.8, -15, 1.1], [16.8, 16.5, 1.1]].filter((q) => !G || (q[0] > -6.7 && q[0] < -6.5 ? false : q[1] > -14 || q[0] > 0))) addBush(b, x, z, s, Math.floor(x * 7 + z * 3 + 50));
+  for (const [x, z, s] of [[-6.6, 5.6, 1.0], [-3.1, 5.6, 1.1], [0.2, 5.65, 1.0], [2.4, 5.6, 0.9], [8.6, 5.7, 1.0], [-17.5, 12, 1.2], [17.5, -8, 1.2], [-17.8, -15, 1.1], [16.8, 16.5, 1.1]].filter((q) => !A || q[1] < 4 || q[1] > 7).filter((q) => !G || (q[0] > -6.7 && q[0] < -6.5 ? false : q[1] > -14 || q[0] > 0))) addBush(b, x, z, s, Math.floor(x * 7 + z * 3 + 50));
 
   if (PL) {          // clipped hedge along the whole fence (gate gap left open): flattened leaf clumps over a dark core, one collider per side
     const hedge = (x0, z0, x1, z1, seed) => {
@@ -956,7 +496,7 @@ function modLot(S, o2 = {}) {
       if (ax) { b.box('leafcore', mx, 0, mz, len + 0.4, ch, 0.56, { r: 0.12 }); b.col(mx, 0, mz, len + 0.4, 1.2, 0.7, 'hedge'); } else { b.box('leafcore', mx, 0, mz, 0.56, ch, len + 0.4, { r: 0.12 }); b.col(mx, 0, mz, 0.7, 1.2, len + 0.4, 'hedge'); }
     };
     const E = LOT - 0.45, XW = X0 + 0.45;
-    hedge(XW + 0.2, -E, E - 0.2, -E, 201); hedge(XW, -E + 0.2, XW, E - 0.2, 202); hedge(E, -E + 0.2, E, E - 0.2, 203); hedge(XW + 0.2, E, gateA - 0.4, E, 204); hedge(gateB + 0.4, E, E - 0.2, E, 205);
+    hedge(XW + 0.2, -E, E - 0.2, -E, 201); hedge(XW, -E + 0.2, XW, E - 0.2, 202); hedge(E, -E + 0.2, E, E - 0.2, 203); hedge(XW + 0.2, E, gateA - (EST || o2.trk5 ? 2.05 : A ? 1.0 : 0.4), E, 204); hedge(EST ? 12.3 : gateB + (o2.trk5 ? 2.05 : A ? 1.0 : 0.4), E, E - 0.2, E, 205);
   }
   // stage 2-3: a small football pitch on the front-west lawn (goal drawn here; the game brings its own ball and cones). Stage 4: the real pitch in the annex.
   const PITCH = G && !A ? { x0: -10.5, x1: 2.6, z0: 7.6, z1: 19.5 } : null;
@@ -969,40 +509,15 @@ function modLot(S, o2 = {}) {
   if (A) skipFns.push((x, z) => x > -40.2 && x < -20.2 && z > -11.8 && z < 19.2);
   if (PL) skipFns.push((x, z) => x > PD.x0 - 0.2 && x < PD.x1 + 0.2 && z > PD.z0 - 0.2 && z < PD.z1 + 0.2);
   if (PL) skipFns.push((x, z) => x > LOT - 0.95 || x < X0 + 0.95 || Math.abs(z) > LOT - 0.95);          // the hedge band
-  if (EST) skipFns.push((x, z) => x > 2.9 && x < 7.9 && z > 12.5);                                         // the driveway
-  addGroundCover(b, G, A ? [[13.8, 13.5], EST ? [17.6, 13.2] : [17.0, 10.0], [-13.5, 16.8], ...(EST ? [[-6.5, 14.2], [-2.8, 16.8], [-17.0, 15.2], [11.6, 17.4]] : [])] : G ? [[-12.5, 11], [13.8, 13.5], ...(PL ? [] : [[14.2, -2.5]]), [17.0, 10.0], [PL ? -16.9 : -18.2, 12.5]] : [[-12.5, 11], [13.8, 13.5], [-13.8, -11], [12.8, -12.5], [-14.5, 1.5], [14.2, -2.5]], rnd, (x, z) => skipFns.some((f) => f(x, z)), A, !!o2.trk5, PITCH ? skipFns[0] : null);
+  if (A) skipFns.push((x, z) => x > EX1 && x < EX1 + 1.0 && z > -3.5 && z < 3.7);          // the planted bed
+  if (A) skipFns.push((x, z) => x > PATIO.x0 - 0.1 && x < PATIO.x1 + 0.1 && z > 4 && z < PATIO.z1 + 0.1);          // the villa's garden terrace
+  if (EST) skipFns.push((x, z) => x > 2.9 && x < 11.9 && z > 11.4);                                         // the driveway
+  addGroundCover(b, G, A ? GT : G ? [[-12.5, 11], [13.8, 13.5], ...(PL ? [] : [[14.2, -2.5]]), [17.0, 10.0], [PL ? -16.9 : -18.2, 12.5]] : [[-12.5, 11], [13.8, 13.5], [-13.8, -11], [12.8, -12.5], [-14.5, 1.5], [14.2, -2.5]], rnd, (x, z) => skipFns.some((f) => f(x, z)), A, !!o2.trk5, PITCH ? skipFns[0] : null);
   // ---- stage 6 estate: gate with stone wings + name plates, driveway, garden bollards, stone facade base, 4 pitch floodlights, a small stand
   let setNightFn = null;
   if (EST) {
     b.mat('lampHead', { color: 0xdad8cf, emissive: 0xfff0d0, ei: 0, rough: 0.35, cast: false });
     const lampMat = b.mats.lampHead;
-    b.mat('stoneWall', { map: b.mats.stoneP.map, tile: [1.2, 1.2], color: 0xe6d8bd, rough: 0.9 });
-    const signTex = b.trackTex(S.canvasTex(512, 176, (g, w, h) => {
-      g.fillStyle = '#5b3d27'; g.fillRect(0, 0, w, h);
-      const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, 'rgba(255,255,255,0.10)'); gr.addColorStop(1, 'rgba(0,0,0,0.18)'); g.fillStyle = gr; g.fillRect(0, 0, w, h);
-      g.strokeStyle = '#d9b98a'; g.lineWidth = 6; g.strokeRect(10, 10, w - 20, h - 20);
-      g.direction = 'rtl'; g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.font = 'bold 118px "Arial Hebrew", Arial, sans-serif';
-      g.fillStyle = 'rgba(0,0,0,0.45)'; g.fillText('עידו', w / 2 + 3, h / 2 + 7);
-      g.fillStyle = '#f3e3c0'; g.fillText('עידו', w / 2, h / 2 + 4);
-    }));
-    b.mat('sign', { map: signTex, rough: 0.65 });
-    // stone wings either side of the gate (they hide the fence boards) with a name plate on the street face and one on the garden face
-    for (const cx of [2.4, 8.4]) { b.box('stoneWall', cx, 0, LOT, 3.0, 1.45, 0.5, { r: 0.01 }); b.box('stoneP', cx, 1.45, LOT, 3.1, 0.08, 0.6); }
-    b.quad('sign', 2.4, 0.9, LOT + 0.255, 1.7, 0.59); b.quad('sign', 8.4, 0.9, LOT - 0.255, 1.7, 0.59, { ry: Math.PI });
-    // driveway: a wide stone apron from the gate (the 1.6 m paver path to the porch lies on top of it)
-    b.box('stoneP', DX, 0, 16.2, 4.4, 0.025, 7.0);
-    for (const x of [DX - 2.25, DX + 2.25]) b.box('stoneWall', x, 0, 16.2, 0.14, 0.05, 7.0);
-    // garden bollards along the driveway and the path (emissive heads, no real lights)
-    const glowTex = b.trackTex(S.canvasTex(128, 128, (g, w, h) => { const gr = g.createRadialGradient(w / 2, h / 2, 2, w / 2, h / 2, w / 2); gr.addColorStop(0, 'rgba(255,214,150,0.85)'); gr.addColorStop(0.45, 'rgba(255,190,110,0.28)'); gr.addColorStop(1, 'rgba(255,170,90,0)'); g.fillStyle = gr; g.fillRect(0, 0, w, h); }));
-    const glowMat = new THREE.MeshBasicMaterial({ map: glowTex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-    glowMat.userData.tile = [1, 1]; glowMat.userData.cast = false; glowMat.userData.receive = false; b.mats.glowPool = glowMat; b.owned.push(glowMat);
-    const bol = (x, z) => { b.quad('glowPool', x, 0.035, z, 2.6, 2.6, { rx: -Math.PI / 2 }); b.box('metal', x, 0, z, 0.1, 0.5, 0.1); b.box('lampHead', x, 0.5, z, 0.17, 0.12, 0.17, { r: 0.02 }); b.box('metal', x, 0.62, z, 0.21, 0.025, 0.21); b.col(x, 0, z, 0.18, 0.65, 0.18, 'post'); };
-    for (const z of [18.6, 15.4, 12.9]) { bol(3.0, z); bol(7.8, z); }
-    for (const z of [10.6, 8.6]) { bol(4.3, z); bol(6.5, z); }
-    // stone facade base: the ground-floor front wall left of the porch and the whole east wall (toward the pool) get a dressed stone band 1.05 m high
-    b.box('stoneWall', -1.6, 0, 4.23, 11.6, 1.05, 0.06); b.box('stoneP', -1.6, 1.05, 4.235, 11.7, 0.05, 0.1);
-    b.box('stoneWall', 7.43, 0, -1.0, 0.06, 1.05, 10.4); b.box('stoneP', 7.435, 1.05, -1.0, 0.1, 0.05, 10.5);
     // pitch floodlights: 4 masts of 10 m at the corners, a lamp array of 10 lenses each, one spot light per mast (no shadows)
     const FM = [[-38.9, -8.8], [-38.9, 16.8], [-21.9, -8.8], [-21.9, 16.8]], PC = [PITCH4.cx, PITCH4.cz], TILT = 0.25, floods = [];
     for (const [mx, mz] of FM) {
@@ -1023,7 +538,7 @@ function modLot(S, o2 = {}) {
     }
     for (const z of [SZ0 + 0.1, SC - 1.4, SC + 1.4, SZ1 - 0.1]) { b.cyl('metal', SX + 3 * TD + 0.15, 0, z, 0.04, 0.04, 3.3, 8); b.colCyl(SX + 3 * TD + 0.15, 0, z, 0.06, 3.3, 'post'); }
     b.box('sportsCol', SX + 1.45, 3.25, SC, 3.3, 0.08, SZ1 - SZ0 + 0.3, { color: 0xf2f2ee, rz: -0.05 });
-    setNightFn = (on) => { glowMat.opacity = on ? 0.55 : 0; lampMat.emissiveIntensity = on ? 3.5 : 0; for (const l of floods) { l.visible = on; l.intensity = on ? 2600 : 0; } };
+    setNightFn = (on) => { lampMat.emissiveIntensity = on ? 3.5 : 0; for (const l of floods) { l.visible = on; l.intensity = on ? 1000 : 0; } };
   }
   b.finish();
 
@@ -1050,19 +565,34 @@ function modLot(S, o2 = {}) {
   return {
     group: b.group, colliders: b.colliders, obstacles: b.obstacles, walls: b.walls, pitch, cones,
     slots: A ? { penalty: { pos: V3(PITCH4.cx, 0, PITCH4.z1 - 7), rotY: 0, size: [1.2, 1.2] }, cones: cSlot } : G ? { penalty: { pos: V3(-3.5, 0, 11.9), rotY: 0, size: [1.2, 1.2] }, cones: cSlot } : {},
-    navPoints: nav, setNight: setNightFn || undefined,
-    lamps: T.lan.filter((l) => Math.abs(l.z) <= LOT + 0.5 && l.y < 4).map((l) => V3(l.x, l.y + 0.3 * l.s + 0.12, l.z)),
+    navPoints: nav, setNight: A ? (on) => { VG.setNight(on); setNightFn?.(on); } : undefined,
+    lamps: A ? VG.lamps : T.lan.filter((l) => Math.abs(l.z) <= LOT + 0.5 && l.y < 4).map((l) => V3(l.x, l.y + 0.3 * l.s + 0.12, l.z)),
     rooms: [{ id: 'lot1', name: 'החצר הקדמית', box: new THREE.Box3(V3(-LOT, 0, EZ1), V3(LOT, 4, LOT)) }, ...(A ? [{ id: 'pitch4', name: 'מגרש הכדורגל', box: new THREE.Box3(V3(X0, -1, -LOT), V3(-LOT, 8, LOT)) }] : [])],
     dispose() { b.dispose(); },
   };
 }
 
 // ================================================================== MODULE: house1_shell (slab, walls, doors, windows, porch, ceiling, roof)
+// stages 1-3: clean painted render (a little fresher every stage) and the shutter colour of each house
+const COTTAGE_WALL = (n) => ({ tex: 'painted_plaster_wall', noMap: true, tile: 2.6, color: [0, 0xd6c5a2, 0xe2cfa6, 0xe9dbbd][n], normal: 0.7, noRough: true, rough: 0.92 });
+const SHUTTER = [0, 0x7d9488, 0x4f7f78, 0x2f5a7a];
+function shutters(b, runs, n) {
+  b.mat('shutter', { color: SHUTTER[n], rough: 0.62 });
+  for (const o of runs) if (o.ext) for (const op of o.openings) if (op.kind === 'window') {
+    const w = Math.min(0.375, (op.b - op.a) / 4), h = op.y1 - op.y0 + 0.02, y = op.y0 - 0.01, off = o.c + o.ext * (o.t / 2 + 0.03);
+    for (const [s0, sg] of [[op.a, -1], [op.b, 1]]) {
+      if (o.openings.some((q) => { const gap = sg < 0 ? op.a - q.b : q.a - op.b; return q !== op && gap > -0.01 && gap < (q.kind === 'window' ? 2 : 1) * w + 0.12 - (q.kind === 'window' ? 0.1 : 0); })) continue;          // no room between two openings
+      const m = s0 + sg * (w / 2 + 0.01), P = (q, yy, ww, hh, d, rx = 0) => { if (o.axis === 'x') b.box('shutter', q, yy, off, ww, hh, d, rx ? { rx: rx * o.ext } : {}); else b.box('shutter', off, yy, q, d, hh, ww, rx ? { rz: -rx * o.ext } : {}); };
+      for (const e of [-1, 1]) P(m + e * (w / 2 - 0.025), y, 0.05, h, 0.036); for (const yy of [y, y + h / 2 - 0.03, y + h - 0.06]) P(m, yy, w - 0.1, 0.06, 0.034);
+      const N = Math.max(6, Math.round(h / 0.075)); for (let i = 1; i < N; i++) P(m, y + h * i / N - 0.02, w - 0.1, 0.05, 0.012, 0.55);
+    }
+  }
+}
 function modShell(S, o2 = {}) {
   const T = !!o2.tall, G = !!o2.gym || T;                  // stage 2: gym doorway in the west wall, back door, all-wood living floor; stage 3 (tall): the east part gets a second floor, so only a lower roof is built here
   const b = new Builder(S, T ? 'house3_shell' : G ? 'house2_shell' : 'house1_shell'), r = new Builder(S, 'roof');
-  b.mat('plasterExt', { tex: 'painted_plaster_wall', tile: 2.4, color: 0xf0e2c6 });
-  b.mat('plinth', { tex: 'brushed_concrete_03', tile: 1.6, color: 0xc7c0b5 });
+  b.mat('plasterExt', COTTAGE_WALL(T ? 3 : G ? 2 : 1));
+  b.mat('plinth', { tex: 'brushed_concrete_03', tile: 1.6, color: 0xb9ab98 });
   b.mat('deck', { tex: 'brushed_concrete_03', tile: 1.4, color: 0xd8d1c6 });
   b.mat('wallLiving', { tex: 'painted_plaster_wall', noMap: true, tile: 2.4, color: 0xe6d9c0, env: 'int', normal: 0.6, noRough: true, rough: 0.93 });
   b.mat('wallKitchen', { tex: 'painted_plaster_wall', noMap: true, tile: 2.4, color: 0xcfdcc0, env: 'int', normal: 0.6, noRough: true, rough: 0.93 });
@@ -1131,6 +661,20 @@ function modShell(S, o2 = {}) {
       }
     }
   }
+  // louvred wooden shutters folded back beside every outside window
+  shutters(b, runs, T ? 3 : G ? 2 : 1);
+  if (G && !T) {          // stage 2: a timber pergola over the porch with climbing leaves
+    b.mat('beam', { tex: 'brown_planks_03', tile: [1.0, 1.0], color: 0xd8b48a }); b.mat('leaves', { map: S.leafTex, color: 0xe0f2b0, alphaTest: 0.45, side: THREE.DoubleSide, rough: 0.9, vcol: true, cast: false }); b.mat('leafcore', { color: 0x1d3414, rough: 1, cast: false }); b.mat('bloom', { color: 0xe0559a, rough: 0.7, cast: false });
+    for (const x of [4.05, 6.75]) { b.box('beam', x, FL + 1.0, 5.95, 0.12, 1.7, 0.12); b.box('beam', x, 3.15, 5.05, 0.09, 0.16, 2.1); }
+    b.box('beam', DX, 3.12, 5.95, 3.2, 0.16, 0.12); for (let i = 0; i < 9; i++) b.box('beam', 4.1 + i * 0.33, 3.31, 5.1, 0.05, 0.09, 2.2);
+    const vine = { shrub_03: [], shrub_02: [] };
+    for (let i = 0; i < 34; i++) {          // up the right post, then along the beam: many small overlapping clumps, thinner towards the tip
+      const up = i < 13, j = i - 13, q = (k) => hash3(i, k, 7) - 0.5, x = up ? 6.78 + q(1) * 0.16 : 6.8 - j * 0.135 + q(1) * 0.1, y = up ? 0.6 + i * 0.215 : 3.36 + q(2) * 0.16 - (j % 4 === 2 ? 0.16 : 0), z = up ? 6.0 + q(3) * 0.14 : 5.88 + q(3) * 0.34, rr = (up ? 0.17 : 0.24 - j * 0.004) * (0.8 + hash3(i, 9, 1) * 0.5);
+      for (let k = 0; k < 3; k++) vine[(i + k) % 2 ? 'shrub_03' : 'shrub_02'].push({ x: x + (hash3(i, k, 11) - 0.5) * 0.12, y: y - rr * 0.9, z: z + (hash3(i, k, 12) - 0.5) * 0.12, ry: hash3(i, k, 13) * 6.28, s: rr * 2.7 });
+      for (let k = 0; k < 3; k++) { const a = hash3(i, k, 3) * 6.28, e = hash3(k, i, 5) * 1.4 - 0.3; b.sph('bloom', x + Math.cos(a) * Math.cos(e) * rr * 1.1, y + Math.sin(e) * rr * 0.9, z + Math.abs(Math.sin(a)) * Math.cos(e) * rr * 1.1, 0.028, { ws: 6, hs: 5 }); }
+    }
+    for (const [id, l] of Object.entries(vine)) b.instances(id, 0, l, { cast: true });
+  }
   // plinth band around the base (skipped in front of the porch)
   const PB = 0.04, PH = 0.5;
   b.box('plinth', (EX0 + 4.0) / 2, 0, EZ1 + PB / 2, 4.0 - EX0, PH, PB); b.box('plinth', (6.8 + EX1) / 2, 0, EZ1 + PB / 2, EX1 - 6.8, PH, PB);
@@ -1178,8 +722,8 @@ function modShell(S, o2 = {}) {
     b.colliders.push(S.phys.addRamp([BDX, 0, -8.25], [BDX, FL, -7.12], 1.2, 'back-steps'));
     rail(BDX - 0.8, -6.2, BDX - 0.8, -7.0); rail(BDX + 0.8, -6.2, BDX + 0.8, -7.0);
     for (const [x, z] of [[BDX - 0.8, -7.0], [BDX + 0.8, -7.0]]) b.box('trim', x, FL, z, 0.1, 1.0, 0.1, { r: 0.012 });
-    b.box('door', 0.425, FL, -5.9775, 0.95, DOORH - 0.03, 0.045, { r: 0.004 }); b.col(0.425, FL, -5.9775, 0.95, DOORH - 0.03, 0.045, 'door');
-    b.box('door', 0.425, FL + 0.25, -5.951, 0.7, 0.75, 0.012); b.box('door', 0.425, FL + 1.15, -5.951, 0.7, 0.8, 0.012);
+    b.box('door', 0.4, FL, -5.9775, 0.95, DOORH - 0.03, 0.045, { r: 0.004 }); b.col(0.4, FL, -5.9775, 0.95, DOORH - 0.03, 0.045, 'door');
+    b.box('door', 0.4, FL + 0.25, -5.951, 0.7, 0.75, 0.012); b.box('door', 0.4, FL + 1.15, -5.951, 0.7, 0.8, 0.012);
     b.box('metal', 0.05, 1.4, -5.95, 0.12, 0.025, 0.03); b.box('metal', 1.9, 1.9, EZ0, 0.1, 0.16, 0.06, { r: 0.01 }); b.sph('lampGlow', 1.9, 1.88, EZ0 - 0.07, 0.07);
   }
 
@@ -1241,132 +785,6 @@ function modShell(S, o2 = {}) {
 }
 
 
-// ================================================================== shared furniture helpers
-function stdMats(b) {
-  b.mat('ao', { basic: true });
-  b.mat('trim', { color: 0xf3f0e8, rough: 0.72, env: 'int' });
-  b.mat('lampGlow', { color: 0xfff2d0, emissive: 0xffd9a0, ei: 2.4, cast: false });
-  b.mat('metal', { color: 0x8a8c8e, metal: 0.9, rough: 0.35, env: 'int' });
-  b.mat('oak', { tex: 'oak_veneer_01', tile: [1.2, 1.2], color: 0xe6c79a, env: 'int' });
-  b.mat('oakDark', { tex: 'oak_veneer_01', tile: [1.2, 1.2], color: 0x8a5e3e, env: 'int' });
-  b.mat('frame', { color: 0x2a221d, rough: 0.5, env: 'int' });
-  b.mat('frameBlack', { color: 0x15161a, rough: 0.4, metal: 0.6, env: 'int' });
-  b.mat('leather', { tex: 'fabric_leather_01', tile: [1.1, 1.1], color: 0xe9c9a8, rough: 0.9, env: 'int' });
-  b.mat('pot', { color: 0xb5683f, rough: 0.85, env: 'int' });
-  b.mat('soil', { color: 0x3a2a1f, rough: 1, env: 'int' });
-  b.mat('leaves', { map: b.S.leafTex, color: 0xd0e8a0, alphaTest: 0.45, side: THREE.DoubleSide, rough: 0.9, env: 'int', envK: 0.5 });
-  b.mat('leafcore', { color: 0x244018, rough: 1, env: 'int' });
-  b.mat('posters', { map: b.S.posterTex, rough: 0.55, env: 'int', cast: false });
-}
-function pendant(b, x, z, drop = 0.9, r = 0.2, yc = CEIL) {          // visual pendant lamp: cord, cap, warm cone shade (needs the 'lampShade' material)
-  b.cyl('metal', x, yc - drop, z, 0.005, 0.005, drop, 6); b.cyl('metal', x, yc - 0.03, z, 0.05, 0.05, 0.03, 12);
-  b.cyl('lampShade', x, yc - drop - 0.2, z, 0.05, r, 0.22, 20);
-}
-function ceilingLight(b, x, z, I = 16, dist = 14, color = 0xffe2b8, real = true, yc = CEIL) {
-  b.cyl('lampGlow', x, yc - 0.045, z, 0.26, 0.26, 0.045, 20);
-  if (real) { const l = new THREE.PointLight(color, I * 2.0, dist, 2); l.position.set(x, yc - 0.4, z); b.light(l); }
-}
-// poster / picture on a wall: (x,z) on the wall surface, normal angle ry (faces (sin ry, cos ry)), centre height cy
-function poster(b, slot, x, cy, z, ry, w = 0.68, h = 1.0) {
-  const nx = Math.sin(ry), nz = Math.cos(ry);
-  b.box('frame', x + nx * 0.016, cy - h / 2 - 0.03, z + nz * 0.016, ry % Math.PI ? 0.034 : w + 0.06, h + 0.06, ry % Math.PI ? w + 0.06 : 0.034, {});
-  b.quad('posters', x + nx * 0.0345, cy, z + nz * 0.0345, w, h, { ry, uvRect: b.S.posterRect(slot) });
-}
-function plant(b, x, y, z, s = 1) {
-  b.cyl('pot', x, y, z, 0.2 * s, 0.14 * s, 0.34 * s, 16); b.cyl('soil', x, y + 0.32 * s, z, 0.18 * s, 0.18 * s, 0.03, 16);
-  for (const [dx, dy, dz, r] of [[0, 0.78, 0, 0.3], [0.14, 0.6, 0.1, 0.22], [-0.14, 0.95, -0.06, 0.2], [0.04, 1.08, 0.08, 0.17]]) {
-    const g = new THREE.IcosahedronGeometry(1, 1);
-    b.add('leaves', g, { m: new THREE.Matrix4().makeTranslation(x + dx * s, y + dy * s, z + dz * s).multiply(new THREE.Matrix4().makeScale(r * s * 1.1, r * s * 1.2, r * s * 1.1)), uv: 'keep', uvScale: [3, 2] });
-  }
-  b.cyl('leafcore', x, y + 0.34 * s, z, 0.03, 0.04, 0.6 * s, 6); b.sph('leafcore', x, y + 0.75 * s, z, 0.2 * s, { ws: 8, hs: 6 });
-}
-// potted floor plant: terracotta pot + soil (procedural) with a scanned Pachira plant on top
-function plantModel(b, x, y, z, s = 1, variant = 0, ry = 0) {
-  b.cyl('pot', x, y, z, 0.2 * s, 0.14 * s, 0.34 * s, 18); b.cyl('soil', x, y + 0.32 * s, z, 0.18 * s, 0.18 * s, 0.03, 16);
-  b.model('pachira_aquatica_01', x, y + 0.33 * s, z, ry, { scale: 0.95 * s, variant, cast: true });
-  b.colCyl(x, y, z, 0.26 * s, 1.5, 'plant');
-}
-function sofa(b, x, y, z, ry, len = 2.3) {
-  const d = 0.95, iw = len - 0.44;
-  b.push(x, y, z, ry);
-  b.box('leather', 0, 0.1, 0, len - 0.04, 0.2, d - 0.04, { r: 0.03 });
-  b.box('leather', 0, 0.28, -d / 2 + 0.11, iw, 0.5, 0.22, { r: 0.07 });
-  for (let i = 0; i < 3; i++) {
-    const cx = -iw / 2 + iw / 6 + i * iw / 3;
-    b.box('leather', cx, 0.26, 0.06, iw / 3 - 0.012, 0.17, d - 0.26, { r: 0.065 });
-    b.box('leather', cx, 0.4, -0.17, iw / 3 - 0.03, 0.46, 0.2, { r: 0.07, rx: -0.2 });
-  }
-  for (const sx of [-1, 1]) b.box('leather', sx * (len / 2 - 0.11), 0.1, 0, 0.22, 0.6, d, { r: 0.075 });
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.cyl('oakDark', sx * (len / 2 - 0.12), 0, sz * (d / 2 - 0.12), 0.03, 0.025, 0.1, 8);
-  b.col(0, 0, 0, len, 0.8, d, 'sofa');
-  b.pop();
-}
-function shelfUnit(b, x, y, z, ry, w, h, d, rows, rnd) {   // bookshelf with books; front faces local +z
-  b.push(x, y, z, ry);
-  b.box('oakDark', -w / 2 + 0.015, 0, 0, 0.03, h, d); b.box('oakDark', w / 2 - 0.015, 0, 0, 0.03, h, d); b.box('oakDark', 0, 0, -d / 2 + 0.01, w, h, 0.02);
-  const step = h / rows;
-  for (let i = 0; i <= rows; i++) b.box('oakDark', 0, i * step - (i === rows ? 0.03 : 0), 0, w, 0.03, d);
-  const cols = [0xb23a3a, 0x2d5f8a, 0x3d7a4a, 0xd0a23a, 0x6a4a8a, 0xc9c1b0, 0x8a5a3a, 0x2a2f38];
-  for (let i = 0; i < rows; i++) {
-    let px = -w / 2 + 0.06;
-    while (px < w / 2 - 0.12) {
-      if (rnd() < 0.12) { px += 0.18 + rnd() * 0.2; continue; }
-      const bw = 0.025 + rnd() * 0.03, bh = step * (0.6 + rnd() * 0.3) - 0.04;
-      b.box('books', px + bw / 2, i * step + 0.03, 0.0, bw, bh, d * 0.7, { color: cols[Math.floor(rnd() * cols.length)] });
-      px += bw + 0.004;
-    }
-  }
-  b.col(0, 0, 0, w, h, d, 'shelf');
-  b.pop();
-}
-function makeBall(S, own, x, y, z, r = 0.11) {
-  const m = new THREE.MeshStandardMaterial({ map: S.ballTex, roughness: 0.55 });
-  const ball = new THREE.Mesh(new THREE.SphereGeometry(r, 24, 16), m);
-  ball.position.set(x, y, z); ball.castShadow = true; ball.receiveShadow = true; own.owned.push(m); return ball;
-}
-// mirror: flat reflective panel whose cube map is captured once from just in front of it
-function addMirror(b, cx, cy, cz, w, h, ry) {
-  if (globalThis.__NOMIRROR) return { mesh: { visible: true }, rt: null, pos: new THREE.Vector3(), dispose() {} };
-  const nx = Math.sin(ry), nz = Math.cos(ry);
-  const fr = 0.04;
-  for (const [ox, oy, ww, hh] of [[0, h / 2 + fr / 2, w + fr * 2, fr], [0, -h / 2 - fr / 2, w + fr * 2, fr], [-w / 2 - fr / 2, 0, fr, h], [w / 2 + fr / 2, 0, fr, h]]) {
-    const px = cx + Math.cos(ry) * ox, pz = cz - Math.sin(ry) * ox;
-    b.box('frameBlack', px + nx * 0.012, cy + oy - hh / 2, pz + nz * 0.012, Math.abs(Math.cos(ry)) > 0.5 ? ww : 0.03, hh, Math.abs(Math.cos(ry)) > 0.5 ? 0.03 : ww);
-  }
-  const S = b.S, rt = S.renderer ? new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType, generateMipmaps: false, minFilter: THREE.LinearFilter }) : null;
-  // MeshBasicMaterial + cube map: the render-target cube is sampled directly (a standard material would make a PMREM copy that leaks on dispose)
-  const m = rt ? new THREE.MeshBasicMaterial({ color: 0xe8eef4, envMap: rt.texture, reflectivity: 1 }) : new THREE.MeshBasicMaterial({ color: 0x9fb0c0 });
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), m);
-  mesh.position.set(cx + nx * 0.004, cy, cz + nz * 0.004); mesh.rotation.y = ry; mesh.name = 'mirror';
-  b.group.add(mesh); b.owned.push(m);
-  return { mesh, rt, pos: new THREE.Vector3(cx + nx * 0.25, 1.5, cz + nz * 0.25), dispose() { if (rt) { rt.dispose(); rt.texture.dispose(); } } };
-}
-function makeCapture(S, mirrors) {
-  return (renderer, scene) => {
-    const cam = new THREE.CubeCamera(0.05, 60, null);
-    for (const mr of mirrors) {
-      if (!mr.rt) continue;
-      const cc = new THREE.CubeCamera(0.05, 60, mr.rt); cc.position.copy(mr.pos);
-      mr.mesh.visible = false; cc.update(renderer, scene); mr.mesh.visible = true;
-    }
-  };
-}
-
-function trophy(b, x, y, z, s = 1) {
-  b.cyl('gold', x, y, z, 0.05 * s, 0.06 * s, 0.025 * s, 14); b.cyl('gold', x, y + 0.025 * s, z, 0.012 * s, 0.012 * s, 0.07 * s, 8);
-  b.cyl('gold', x, y + 0.095 * s, z, 0.055 * s, 0.025 * s, 0.1 * s, 16);
-  for (const sx of [-1, 1]) b.cyl('gold', x + sx * 0.06 * s, y + 0.15 * s, z, 0.008 * s, 0.008 * s, 0.06 * s, 6, { rz: sx * 0.5 });
-}
-function armchair(b, x, y, z, ry) {
-  b.push(x, y, z, ry);
-  b.box('leather', 0, 0.1, 0, 0.9, 0.2, 0.9, { r: 0.03 }); b.box('leather', 0, 0.28, -0.33, 0.7, 0.55, 0.22, { r: 0.07, rx: -0.12 });
-  b.box('leather', 0, 0.26, 0.04, 0.62, 0.16, 0.7, { r: 0.065 });
-  for (const sx of [-1, 1]) b.box('leather', sx * 0.38, 0.1, 0, 0.18, 0.6, 0.9, { r: 0.07 });
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.cyl('oakDark', sx * 0.36, 0, sz * 0.36, 0.03, 0.025, 0.1, 8);
-  b.col(0, 0, 0, 0.92, 0.8, 0.92, 'armchair');
-  b.pop();
-}
-// stage 2: the old training corner becomes a normal living area (reading corner, trophy sideboard, plant)
 function westLiving(b, S, rnd, H3 = false, L4 = false) {
   b.mat('gold', { color: 0xd6b13a, metal: 1, rough: 0.3, env: 'int', envK: 0.8 });
   b.mat('rugRound', { tex: 'fabric_pattern_07', noMap: true, tile: [0.5, 0.5], color: 0x7d9a8c, rough: 1, env: 'int', normal: 2, cast: false });
@@ -1530,33 +948,6 @@ function modLiving(S, o2 = {}) {
   };
 }
 
-
-function chair(b, x, y, z, ry, seatKey = 'seat') {
-  b.push(x, y, z, ry);
-  b.box('oakDark', 0, 0.42, 0, 0.44, 0.035, 0.44, { r: 0.012 }); b.box(seatKey, 0, 0.455, 0.01, 0.4, 0.04, 0.4, { r: 0.016 });
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.box('oakDark', sx * 0.19, 0, sz * 0.19, 0.035, 0.42, 0.035);
-  for (const sx of [-1, 1]) b.box('oakDark', sx * 0.19, 0.455, -0.19, 0.035, 0.45, 0.035);
-  for (const k of [0, 1, 2]) b.box('oakDark', 0, 0.62 + k * 0.1, -0.19, 0.36, 0.06, 0.02, { r: 0.006 });
-  b.col(0, 0, 0, 0.44, 0.9, 0.44, 'chair');
-  b.pop();
-}
-
-// cabinet run along a wall. axis 'x': wall = z of wall face, dir = +1/-1 (direction the front faces)
-function cabRun(b, axis, s0, s1, wall, dir, depth, widths, o = {}) {
-  const P = (key, s, y0, off, ws, h, dp, opt) => axis === 'x' ? b.box(key, s, y0, wall + dir * off, ws, h, dp, opt) : b.box(key, wall + dir * off, y0, s, dp, h, ws, opt);
-  const len = s1 - s0, mid = (s0 + s1) / 2;
-  P('cab', mid, FL + 0.1, depth / 2, len, 0.76, depth);
-  P('gap', mid, FL, depth / 2 - 0.03, len - 0.02, 0.1, depth - 0.06);
-  P('counter', mid, FL + 0.86, (depth + 0.03) / 2, len, 0.04, depth + 0.03, { r: 0.008 });
-  let s = s0;
-  for (const w of widths) {
-    const sc = s + w / 2;
-    P('cabDoor', sc, FL + 0.14, depth + 0.008, w - 0.012, 0.68, 0.02, { r: 0.006 });
-    if (!o.skipHandles?.includes(sc)) P('metal', sc, FL + 0.72, depth + 0.03, 0.12, 0.012, 0.014);
-    s += w;
-  }
-  if (axis === 'x') b.col(mid, FL, wall + dir * depth / 2, len, 0.9, depth, 'counter'); else b.col(wall + dir * depth / 2, FL, mid, depth, 0.9, len, 'counter');
-}
 
 // ================================================================== MODULE: kitchen1
 function modKitchen(S, o2 = {}) {
@@ -1843,14 +1234,28 @@ function planRoute(blocked, bounds, a, c, step = 0.25) {
 }
 
 // ================================================================== MODULE: gym2 (the gym wing west of the living room)
+// the front of the sports wing in the villa stages: cedar battens on a dark wall with a light line, a white frame round the whole front
+function gymFront(b, S, x0, x1, z, V) {
+  const xs = -12.95, w = xs - x0 - 0.3, xc = x0 + 0.3 + w / 2;
+  b.box('alu', xc, 0.1, z + 0.015, w, CEIL - 0.1, 0.03);
+  // the long side toward the terrace: stone panel with a wall-washer line, cedar battens at the corner
+  b.box('stone', x1 + 0.03, 0, z - 4.35, 0.06, WTOP + 0.3, 3.3); b.box('led', x1 + 0.085, 0.06, z - 4.35, 0.02, 0.012, 3.0);
+  for (let k = 0; k < 14; k++) b.box('cedar', x1 + 0.03, 0.12, z - 0.35 - k * 0.125, 0.05, CEIL - 0.2, 0.07); b.box('alu', x1 + 0.006, 0.1, z - 1.17, 0.012, CEIL - 0.1, 1.8);
+  for (let x = x0 + 0.36; x < xs - 0.03; x += 0.125) b.box('cedar', x, 0.12, z + 0.055, 0.07, CEIL - 0.2, 0.05);
+  b.box(V >= 5 ? 'stone' : 'plasterExt', x1 - 0.12, 0, z + 0.45, 0.3, CEIL, 0.9); b.box('plasterExt', x0 + 0.13, 0, z + 0.45, 0.26, CEIL, 0.9); b.col(x1 - 0.12, 0, z + 0.45, 0.3, CEIL, 0.9, 'wall'); b.col(x0 + 0.13, 0, z + 0.45, 0.26, CEIL, 0.9, 'wall');
+  b.box('plasterExt', (x0 + x1) / 2, CEIL, z + 0.52, x1 - x0 + 0.1, WTOP + 0.36 - CEIL, 1.04); b.box('alu', (x0 + x1) / 2, WTOP + 0.36, z + 0.52, x1 - x0 + 0.16, 0.04, 1.1);
+  b.colliders.push(S.phys.addBox([(x0 + x1) / 2, CEIL + 0.45, z + 0.52], [(x1 - x0) / 2, 0.45, 0.52], 0, 'roof'));
+  b.box('led', (x0 + x1) / 2, CEIL - 0.012, z + 0.12, x1 - x0 - 0.7, 0.012, 0.03);
+}
 function modGym(S, o2 = {}) {
   const PRO = !!o2.pro;                                     // stage 6: the professional gym (skylights, full-height mirror wall, 2 dumbbell racks, turf strip + sled, speakers)
+  const V = o2.villa || 0;                                    // stages 4-6: villa outside (white render, dark glazing, cedar front, light lines)
   const AE = !!o2.aero;                                     // stage 4: the aerobic room (sports wing) is built onto the south side; cardio machines move into it
   const AX0 = -17.6, AX1 = -9.6, AZ0 = GZ1 + 0.2, AZ1 = GZ1 + 6.2, DOOR_N = [-11.2, -10.0], DOOR_W = [AZ1 - 1.8, AZ1 - 0.6];
   const b = new Builder(S, PRO ? 'gym6' : AE ? 'gym4' : 'gym2'), r = new Builder(S, 'roof');
   stdMats(b);
   if (AE) { b.mat('aeroCol', { color: 0xffffff, vcol: true, rough: 0.7, cast: false, env: 'int' }); b.mat('fAero', { tex: 'rubberized_track', noMap: true, tile: [2.2, 2.2], color: 0x2c2d31, env: 'int', cast: false, normal: 1.8, rough: 0.78 }); }
-  b.mat('plasterExt', { tex: 'painted_plaster_wall', tile: 2.4, color: 0xf0e2c6 });
+  b.mat('plasterExt', COTTAGE_WALL(2));
   b.mat('plinth', { tex: 'brushed_concrete_03', tile: 1.6, color: 0xc7c0b5 });
   b.mat('wallGym', { tex: 'painted_plaster_wall', noMap: true, tile: 2.4, color: 0xe1e5e9, env: 'int', normal: 0.6, noRough: true, rough: 0.93 });
   b.mat('glass', { color: 0xcfe2ee, rough: 0.05, transparent: true, opacity: 0.16, cast: false });
@@ -1865,14 +1270,27 @@ function modGym(S, o2 = {}) {
   b.mat('ballTeal', { color: 0x1fa3a0, rough: 0.5, env: 'int' });
   b.mat('ballOrange', { color: 0xe8731a, rough: 0.5, env: 'int' });
   b.mat('fanBlade', { color: 0x2d3036, metal: 0.5, rough: 0.5, env: 'int' });
+  if (V) villaMats(b, r);
+  if (V >= 5) b.mat('gymStripe', { tex: 'japanese_cedar_planks', tile: [1.2, 1.2], rot: true, color: [0.75, 0.95, 1.2], env: 'int' });          // cedar cap on the wainscot instead of the orange line
+  if (V) b.mat('hexGlow', { color: 0xffffff, emissive: 0xf2f6ff, ei: 2.6, cast: false });
+  // honeycomb of light bars under the ceiling: hexagons of side R whose centres pass `keep`, shared sides drawn once
+  const hexLights = (cx, cz, RR, nx, nz, keep = () => true) => {
+    const ap = RR * Math.cos(Math.PI / 6), seen = new Set();
+    for (let i = -nx; i <= nx; i++) for (let j = -nz; j <= nz; j++) {
+      const hx = cx + i * 1.5 * RR, hz = cz + (j + (i & 1 ? 0.5 : 0)) * 2 * ap; if (!keep(hx, hz)) continue;
+      for (let e = 0; e < 6; e++) { const t = e * Math.PI / 3, x = hx + Math.sin(t) * ap, z = hz + Math.cos(t) * ap, k = Math.round(x * 20) + ',' + Math.round(z * 20); if (seen.has(k)) continue; seen.add(k);
+        b.box('frameBlack', x, CEIL - 0.045, z, RR, 0.045, 0.06, { ry: t }); b.box('hexGlow', x, CEIL - 0.058, z, RR - 0.03, 0.014, 0.04, { ry: t }); }
+    }
+  };
   r.mats.plasterExt = b.mats.plasterExt;
   r.mat('ceiling', { tex: 'white_plaster_02', noMap: true, tile: [3, 3], color: 0x6b6a68, env: 'int', normal: 0.4, noRough: true, rough: 0.95 });
   r.mat('roofFlat', { tex: 'brushed_concrete_03', tile: 2.2, color: 0x6b6a68 });
   r.mat('plinth', { tex: 'brushed_concrete_03', tile: 1.6, color: 0xc7c0b5 });
+  if (V) r.mats.plinth = b.mats.plasterExt;
   let skyMat = null;
   if (PRO) { skyMat = r.mat('skyGlow', { color: 0xcfe3ff, emissive: 0xcfe3ff, ei: 1.6, cast: false }); b.mat('turfIn', { tex: 'leafy_grass', tile: [1.2, 1.2], color: 0x5aa844, rough: 1, env: 'int', cast: false, normal: 0.8 }); }
 
-  const GW = (a, c) => ({ a, b: c, y0: FL + 0.8, y1: FL + 2.35, kind: 'window' });
+  const GW = (a, c) => ({ a, b: c, y0: FL + 0.8, y1: FL + (V ? 2.5 : 2.35), kind: 'window' });
   const wins = [GW(-16.6, -14.2), GW(-13.4, -11.0), GW(-10.2, -8.2)];
   const runs = [
     { axis: 'x', c: GZ0 - 0.1, s0: GX0 - 0.1, s1: EX0 + 0.1, y0: 0, y1: WTOP, t: 0.2, ext: -1, openings: wins,
@@ -1891,16 +1309,16 @@ function modGym(S, o2 = {}) {
   for (const run of runs) { wallRun(b, run); for (const op of run.openings) openingTrim(b, run, op); }
   // exterior plinth band + downpipes
   const PB = 0.04, PH = 0.5, WX = (GX0 + EX0) / 2;
-  b.box('plinth', WX - 0.1, 0, GZ0 - 0.2 - PB / 2, EX0 - GX0 + 0.3, PH, PB);
-  if (!AE) b.box('plinth', WX - 0.1, 0, GZ1 + 0.2 + PB / 2, EX0 - GX0 + 0.3, PH, PB); else b.box('plinth', (AX1 + 0.2 + EX0 + 0.1) / 2, 0, GZ1 + 0.2 + PB / 2, EX0 - AX1 - 0.1, PH, PB);
-  b.box('plinth', GX0 - 0.2 - PB / 2, 0, -1.5, PB, PH, 13.4);
-  for (const [x, z] of [[GX0 - 0.15, GZ0 - 0.25], [GX0 - 0.15, AE ? AZ1 + 0.25 : GZ1 + 0.25]]) b.cyl('metal', x, 0, z, 0.04, 0.04, WTOP + 0.1, 8);
+  if (!V) b.box('plinth', WX - 0.1, 0, GZ0 - 0.2 - PB / 2, EX0 - GX0 + 0.3, PH, PB);
+  if (V) ; else if (!AE) b.box('plinth', WX - 0.1, 0, GZ1 + 0.2 + PB / 2, EX0 - GX0 + 0.3, PH, PB); else b.box('plinth', (AX1 + 0.2 + EX0 + 0.1) / 2, 0, GZ1 + 0.2 + PB / 2, EX0 - AX1 - 0.1, PH, PB);
+  if (!V) b.box('plinth', GX0 - 0.2 - PB / 2, 0, -1.5, PB, PH, 13.4);
+  if (!V) for (const [x, z] of [[GX0 - 0.15, GZ0 - 0.25], [GX0 - 0.15, AE ? AZ1 + 0.25 : GZ1 + 0.25]]) b.cyl('metal', x, 0, z, 0.04, 0.04, WTOP + 0.1, 8);
   const mirrors = [];
   if (AE) {
     // ---- sports wing (aerobic room): the west wall is a floor-to-ceiling window wall with a glass door, the others are plain walls
     const WZ0 = GZ1 + 0.2, WZ1 = AZ1 + 0.2, wc = (WZ0 + WZ1) / 2;
     wallRun(b, { axis: 'z', c: GX0 - 0.1, s0: WZ0, s1: WZ1, y0: 0, y1: WTOP, t: 0.2, ext: -1, openings: [{ a: DOOR_W[0], b: DOOR_W[1], y0: FL, y1: FL + DOORH, kind: 'door' }], skins: [] });
-    const swin = { a: -12.4, b: -10.4, y0: FL + 0.95, y1: FL + 2.35, kind: 'window' };
+    const swin = V ? { a: -12.7, b: -9.95, y0: FL + 0.12, y1: FL + 2.55, kind: 'window', n: 2 } : { a: -12.4, b: -10.4, y0: FL + 0.95, y1: FL + 2.35, kind: 'window' };
     const srun = { axis: 'x', c: AZ1 + 0.1, s0: GX0 - 0.1, s1: AX1 + 0.2, y0: 0, y1: WTOP, t: 0.2, ext: 1, openings: [swin],
       skins: [{ off: 0.05, th: 0.1, mat: 'plasterExt', y0: 0 }, { off: -0.05, th: 0.1, mat: 'wallGym', y0: FL, skirt: true }] };
     wallRun(b, srun); openingTrim(b, srun, swin);
@@ -1919,7 +1337,7 @@ function modGym(S, o2 = {}) {
     b.box('frameBlack', GXc, FL + DOORH, (DOOR_W[0] + DOOR_W[1]) / 2, 0.1, GH - FL - DOORH, DOOR_W[1] - DOOR_W[0]);        // head over the glass door
     b.box('glass', GXc, FL + DOORH + 0.04, (DOOR_W[0] + DOOR_W[1]) / 2, 0.012, GH - FL - DOORH - 0.1, DOOR_W[1] - DOOR_W[0]);
     // floor, ceiling, roof, parapet
-    b.box('plinth', (GX0 - 0.2 + AX1 + 0.2) / 2, 0, wc, AX1 - GX0 + 0.4, FL - 0.02, WZ1 - WZ0);
+    b.box('plinth', (GX0 - 0.2 + AX1 + 0.2) / 2, 0, wc, AX1 - GX0 + (V ? 0.36 : 0.4), FL - 0.02, WZ1 - WZ0 - (V ? 0.04 : 0));
     b.box('fAero', (AX0 + AX1) / 2, FL - 0.02, (AZ0 + AZ1) / 2, AX1 - AX0, 0.02, AZ1 - AZ0);
     for (let k = 1; k < 8; k++) b.box('frameBlack', AX0 + k, FL, (AZ0 + AZ1) / 2, 0.012, 0.003, AZ1 - AZ0);          // seams between the 1 m rubber tiles
     for (let k = 1; k < 6; k++) b.box('frameBlack', (AX0 + AX1) / 2, FL, AZ0 + k, AX1 - AX0, 0.003, 0.012);
@@ -1928,18 +1346,19 @@ function modGym(S, o2 = {}) {
     b.colliders.push(S.phys.addBox([(GX0 - 0.3 + AX1 + 0.3) / 2, WTOP + 0.07, wc], [(AX1 - GX0 + 0.6) / 2, 0.07, (WZ1 - WZ0 + 0.2) / 2], 0, 'roof'));
     r.box('ceiling', (AX0 + AX1) / 2, CEIL, (AZ0 + AZ1) / 2, AX1 - AX0, 0.1, AZ1 - AZ0);
     r.box('roofFlat', (GX0 - 0.3 + AX1 + 0.3) / 2, WTOP, wc, AX1 - GX0 + 0.6, 0.14, WZ1 - WZ0 + 0.2);
-    for (const [cx, cz, w, d] of [[(GX0 - 0.3 + AX1 + 0.3) / 2, WZ1 + 0.1, AX1 - GX0 + 0.6, 0.14], [GX0 - 0.3, wc, 0.14, WZ1 - WZ0 + 0.2], [AX1 + 0.3, wc, 0.14, WZ1 - WZ0 + 0.2]]) r.box('plinth', cx, WTOP + 0.14, cz, w, 0.22, d);
-    b.box('plinth', GX0 - 0.2 - PB / 2, 0, wc, PB, PH, WZ1 - WZ0); b.box('plinth', (GX0 + AX1) / 2, 0, WZ1 + PB / 2, AX1 - GX0 + 0.2, PH, PB); b.box('plinth', AX1 + 0.2 + PB / 2, 0, wc, PB, PH, WZ1 - WZ0);
+    for (const [cx, cz, w, d] of [[(GX0 - 0.3 + AX1 + 0.3) / 2, WZ1 + 0.1, AX1 - GX0 + 0.6, 0.14], [GX0 - 0.3, wc, 0.14, WZ1 - WZ0 + 0.2], [AX1 + 0.3, wc, 0.14, WZ1 - WZ0 + 0.2]]) { r.box('plinth', cx, WTOP + 0.14, cz, w, 0.22, d); if (V) r.box('alu', cx, WTOP + 0.36, cz, w + 0.06, 0.04, d + 0.06); }
+    if (!V) { b.box('plinth', GX0 - 0.2 - PB / 2, 0, wc, PB, PH, WZ1 - WZ0); b.box('plinth', (GX0 + AX1) / 2, 0, WZ1 + PB / 2, AX1 - GX0 + 0.2, PH, PB); b.box('plinth', AX1 + 0.2 + PB / 2, 0, wc, PB, PH, WZ1 - WZ0); }
+    if (V) gymFront(b, S, GX0 - 0.2, AX1 + 0.2, WZ1, V);
     // outside the glass door: a landing, two treads down (one ramp), a paved path to the pitch
     const dz = (DOOR_W[0] + DOOR_W[1]) / 2;
-    b.box('plinth', -18.3, 0, dz, 1.0, FL, 2.4); b.box('plinth', -18.95, 0, dz, 0.3, 0.30, 2.4); b.box('plinth', -19.25, 0, dz, 0.3, 0.15, 2.4); b.step(-19.1, -18.8, dz - 1.2, dz + 1.2, 0.30); b.step(-19.4, -19.1, dz - 1.2, dz + 1.2, 0.15);
+    b.box(V ? 'pave' : 'plinth', -18.3, 0, dz, 1.0, FL, 2.4); b.box(V ? 'pave' : 'plinth', -18.95, 0, dz, 0.3, 0.30, 2.4); b.box(V ? 'pave' : 'plinth', -19.25, 0, dz, 0.3, 0.15, 2.4); b.step(-19.1, -18.8, dz - 1.2, dz + 1.2, 0.30); b.step(-19.4, -19.1, dz - 1.2, dz + 1.2, 0.15);
     b.colliders.push(S.phys.addBox([-18.3, FL / 2, dz], [0.5, FL / 2, 1.2], 0, 'floor'));
     b.colliders.push(S.phys.addRamp([-19.7, 0, dz], [-18.8, FL, dz], 2.0, 'stairs-aero'));
-    for (let i = 0; i < 4; i++) b.box('plinth', -19.95 - i * 0.62, 0, dz + (i % 2 ? 0.15 : -0.1), 0.52, 0.025, 0.7, { ry: 0.12 * i });
+    for (let i = 0; i < 4; i++) b.box(V ? 'pave' : 'plinth', -19.95 - i * (V ? 0.8 : 0.62), 0, dz + (V ? 0 : i % 2 ? 0.15 : -0.1), V ? 0.7 : 0.52, 0.025, V ? 1.8 : 0.7, { ry: V ? 0 : 0.12 * i });
   }
 
   // floor slab + rubber tile finish + collider, ceiling, flat roof with a parapet
-  b.box('plinth', WX, 0, -1.5, EX0 - GX0 + 0.4, FL - 0.02, 13.4);
+  b.box('plinth', WX, 0, -1.5, EX0 - GX0 + (V ? 0.36 : 0.4), FL - 0.02, V ? 13.36 : 13.4);
   b.box('fRubber', (GX0 + EX0) / 2, FL - 0.02, (GZ0 + GZ1) / 2, EX0 - GX0, 0.02, GZ1 - GZ0);
   b.colliders.push(S.phys.addBox([WX, FL / 2, -1.5], [(EX0 - GX0 + 0.4) / 2, FL / 2, 6.7], 0, 'floor'));
   const SKX = PRO ? [[-14.9, -13.3], [-11.9, -10.3]] : [], SKZ0 = -7.0, SKZ1 = 4.0;      // stage 6: two skylights, 1.6 x 11 m, in the gaps between the LED panel columns
@@ -1948,7 +1367,7 @@ function modGym(S, o2 = {}) {
     r.box(key, (x + xb) / 2, y, (za + zb) / 2, xb - x, h, zb - za);
   };
   slabs('ceiling', GX0, EX0, GZ0, GZ1, CEIL, 0.1);
-  slabs('roofFlat', GX0 - 0.3, EX0 + 0.2, -8.4, 5.4, WTOP, 0.14);
+  slabs('roofFlat', GX0 - 0.3, EX0 + (V ? 0.1 : 0.2), -8.4, 5.4, WTOP, 0.14);
   for (const [h0, h1] of SKX) {          // shaft walls, a kerb above the roof, a bright sky panel under a glass lid with glazing bars
     const cx = (h0 + h1) / 2, cz = (SKZ0 + SKZ1) / 2, w = h1 - h0, d = SKZ1 - SKZ0;
     for (const [sx, sz, ww, dd] of [[cx, SKZ0 + 0.05, w, 0.1], [cx, SKZ1 - 0.05, w, 0.1], [h0 + 0.05, cz, 0.1, d - 0.2], [h1 - 0.05, cz, 0.1, d - 0.2]]) { r.box('ceiling', sx, CEIL + 0.1, sz, ww, WTOP - CEIL - 0.1, dd); r.box('plinth', sx, WTOP + 0.14, sz, ww, 0.26, dd); }
@@ -1956,7 +1375,7 @@ function modGym(S, o2 = {}) {
     b.box('glass', cx, WTOP + 0.4, cz, w + 0.1, 0.02, d + 0.1);
     for (let z = SKZ0; z <= SKZ1 + 0.01; z += (SKZ1 - SKZ0) / 6) b.box('frameBlack', cx, WTOP + 0.4, z, w + 0.1, 0.03, 0.05);
   }
-  for (const [cx, cz, w, d] of [[WX - 0.05, GZ0 - 0.3, EX0 - GX0 + 0.5, 0.14], ...(AE ? [[(AX1 + 0.3 + EX0 + 0.2) / 2, GZ1 + 0.3, EX0 - AX1 + 0.1, 0.14]] : [[WX - 0.05, GZ1 + 0.3, EX0 - GX0 + 0.5, 0.14]]), [GX0 - 0.3, -1.5, 0.14, 13.8]]) r.box('plinth', cx, WTOP + 0.14, cz, w, 0.22, d);
+  for (const [cx, cz, w, d] of [[WX - 0.05, GZ0 - 0.3, EX0 - GX0 + 0.5, 0.14], ...(AE ? [[(AX1 + 0.3 + EX0 + 0.2) / 2, GZ1 + 0.3, EX0 - AX1 + 0.1, 0.14]] : [[WX - 0.05, GZ1 + 0.3, EX0 - GX0 + 0.5, 0.14]]), [GX0 - 0.3, -1.5, 0.14, 13.8]]) { r.box('plinth', cx, WTOP + 0.14, cz, w, 0.22, d); if (V) r.box('alu', cx, WTOP + 0.36, cz, w + 0.06, 0.04, d + 0.06); }
   b.colliders.push(S.phys.addBox([(GX0 + EX0) / 2, CEIL + 0.05, (GZ0 + GZ1) / 2], [(EX0 - GX0) / 2, 0.05, (GZ1 - GZ0) / 2], 0, 'ceiling'));
   b.colliders.push(S.phys.addBox([WX - 0.05, WTOP + 0.07, -1.5], [(EX0 - GX0 + 0.5) / 2, 0.07, 6.9], 0, 'roof'));
 
@@ -1967,9 +1386,14 @@ function modGym(S, o2 = {}) {
   if (PRO) for (const cz of [-6.3, -3.1, 0.1, 3.3]) mirrors.push(addMirror(b, GX0 + 0.012, FL + 1.3, cz, 3.1, 2.45, Math.PI / 2));          // stage 6: floor-to-ceiling mirror wall
   else for (const cz of [-6.45, -3.35, -0.25, 2.85]) mirrors.push(addMirror(b, GX0 + 0.012, FL + 1.65, cz, 2.9, 1.7, Math.PI / 2));
   const banner = (i, z, y, w = 1.8, h = 0.6) => {
-    b.box('frame', EX0 - 0.016, y - h / 2 - 0.03, z, 0.034, h + 0.06, w + 0.06);
-    b.quad('gymPosters', EX0 - 0.0345, y, z, w, h, { ry: -Math.PI / 2, uvRect: S.gymPosterRect(i) });
+    b.box('frame', EX0 - 0.016 - (V ? 0.045 : 0), y - h / 2 - 0.03, z, 0.034, h + 0.06, w + 0.06);
+    b.quad('gymPosters', EX0 - 0.0345 - (V ? 0.045 : 0), y, z, w, h, { ry: -Math.PI / 2, uvRect: S.gymPosterRect(i) });
   };
+  if (V) {          // the service wall: vertical oak battens on black felt above the wainscot, a light line at the top
+    const z0 = GZ0 + 0.03, z1 = GYM_DOOR[0] - 0.12;
+    b.box('frameBlack', EX0 - 0.008, FL + 0.79, (z0 + z1) / 2, 0.016, CEIL - FL - 0.79, z1 - z0); for (let z = z0 + 0.05; z < z1; z += 0.075) b.box('oak', EX0 - 0.03, FL + 0.79, z, 0.03, CEIL - FL - 0.86, 0.048);
+    b.box('lampGlow', EX0 - 0.05, CEIL - 0.05, (z0 + z1) / 2, 0.05, 0.03, z1 - z0);
+  }
   banner(0, -1.7, FL + 2.1); banner(1, -4.4, FL + 2.1); banner(2, -7.0, FL + 2.1, 1.4, 0.466);
   if (AE) {
     // aerobic room dressing: rubber wainscot, mirror strip, speakers, a rack with skipping ropes / foam rollers / yoga mats
@@ -2029,7 +1453,7 @@ function modGym(S, o2 = {}) {
     b.cyl('metal', 0, 0.1, 0, 0.025, 0.025, 0.46, 10); for (let k = 0; k < 4; k++) b.cyl('plate', 0, 0.1 + k * 0.065, 0, 0.21, 0.21, 0.055, 20);
     b.col(0, 0, 0, 0.8, 0.9, 1.2, 'sled');
     b.pop();
-    for (const [x, z] of [[-12.7, -4.5], [-11.3, -4.5], [-12.7, -1.3], [-11.3, -1.3]]) b.cyl('gymStripe', x, FL + 0.014, z, 0.012, 0.075, 0.26, 12);
+    for (const [x, z] of [[-12.7, -4.5], [-11.3, -4.5], [-12.7, -1.3], [-11.3, -1.3]]) b.cyl('ballOrange', x, FL + 0.014, z, 0.012, 0.075, 0.26, 12);
     // sound system: two wall-hung speakers high on the north wall, four ceiling speakers
     for (const x of [-15.6, -9.2]) { b.box('frameBlack', x, FL + 2.0, GZ0 + 0.17, 0.42, 0.66, 0.32, { r: 0.02 }); b.cyl('metal', x, FL + 2.18, GZ0 + 0.335, 0.12, 0.12, 0.012, 22, { rx: Math.PI / 2 }); b.cyl('metal', x, FL + 2.42, GZ0 + 0.335, 0.035, 0.035, 0.012, 12, { rx: Math.PI / 2 }); }
     for (const [x, z] of [[-15.0, -4.8], [-15.0, 2.2], [-9.6, -4.8], [-9.6, 2.2]]) b.cyl('metal', x, CEIL - 0.03, z, 0.13, 0.13, 0.03, 22);
@@ -2063,10 +1487,18 @@ function modGym(S, o2 = {}) {
   b.cyl('metal', EX0 - 0.1, FL + 2.15, 3.5, 0.3, 0.3, 0.2, 18, { rz: Math.PI / 2 });
   b.cyl('metal', EX0 - 0.22, FL + 2.15, 3.5, 0.05, 0.05, 0.12, 10, { rz: Math.PI / 2 });
   // lights: LED panels in a grid (emissive) + two or three real point lights
-  for (const x of [-15.6, -12.6, -9.6]) for (const z of [-6.6, -3.4, -0.2, 3.0]) b.box('lampGlow', x, CEIL - 0.04, z, 1.3, 0.04, 0.3);
+  if (!V) for (const x of [-15.6, -12.6, -9.6]) for (const z of [-6.6, -3.4, -0.2, 3.0]) b.box('lampGlow', x, CEIL - 0.04, z, 1.3, 0.04, 0.3);
+  else if (V === 4) {          // stage 4: long light lines joined into two frames
+    for (const [x0, x1] of [[-16.6, -13.2], [-12.0, -8.6]]) for (const [cx, cz, w, d] of [[(x0 + x1) / 2, -6.8, x1 - x0, 0.09], [(x0 + x1) / 2, 3.8, x1 - x0, 0.09], [x0, -1.5, 0.09, 10.6], [x1, -1.5, 0.09, 10.6]]) { b.box('frameBlack', cx, CEIL - 0.05, cz, w + 0.03, 0.05, d + 0.03); b.box('hexGlow', cx, CEIL - 0.062, cz, w, 0.014, d); }
+  } else if (V === 5) hexLights(-12.5, -1.5, 0.95, 3, 4, (x, z) => Math.abs(x + 12.5) < 4.0 && Math.abs(z + 1.5) < 5.2);
+  else {          // stage 6: a honeycomb column on either side of the skylights and a light line round every skylight
+    for (const x of [-16.25, -12.6, -8.85]) hexLights(x, -1.5, 0.62, 0, 5, (hx, hz) => Math.abs(hz + 1.5) < 5.4);
+    for (const [h0, h1] of SKX) for (const [cx, cz, w, d] of [[(h0 + h1) / 2, SKZ0 - 0.06, h1 - h0 + 0.2, 0.05], [(h0 + h1) / 2, SKZ1 + 0.06, h1 - h0 + 0.2, 0.05], [h0 - 0.06, (SKZ0 + SKZ1) / 2, 0.05, SKZ1 - SKZ0], [h1 + 0.06, (SKZ0 + SKZ1) / 2, 0.05, SKZ1 - SKZ0]]) b.box('hexGlow', cx, CEIL - 0.02, cz, w, 0.02, d);
+  }
   const gymLights = [[-14.2, -2.2, 40], [-10.6, 0.8, 40], [-13.0, 3.2, 30]];
   if (AE) {      // aerobic room: two rows of LED panels and two point lights (listed right after the first gym light so the light budget keeps them)
-    for (const x of [-16.0, -13.6, -11.2]) for (const z of [6.4, 9.6]) b.cyl('lampGlow', x, CEIL - 0.03, z, 0.1, 0.1, 0.03, 16);
+    for (const x of [-16.0, -13.6, -11.2]) for (const z of [6.4, 9.6]) if (V < 5) b.cyl('lampGlow', x, CEIL - 0.03, z, 0.1, 0.1, 0.03, 16);
+    if (V >= 5) hexLights(-13.6, 8.2, 0.8, 2, 1, (x, z) => Math.abs(z - 8.2) < 1.5 + (V > 5 ? 0.2 : -0.2));
     gymLights.splice(1, 0, [-14.6, 7.4, 36], [-11.4, 9.4, 30]);
   }
   for (const [x, z, I] of gymLights) { const l = new THREE.PointLight(0xffe8cc, I * 1.5, 22, 1.8); l.position.set(x, CEIL - 1.05, z); b.light(l); }
@@ -2109,10 +1541,11 @@ function modGym(S, o2 = {}) {
   goto([-9.0, 1.0]);
 
   const upd = (dt) => { blades.rotation.x += dt * 14; };
-  const setNight = PRO ? (on) => { skyMat.emissiveIntensity = on ? 0.12 : 1.6; skyMat.emissive.setHex(on ? 0x2a3f66 : 0xcfe3ff); } : undefined;
+  const vNight = V ? villaNight(b) : null;
+  const setNight = PRO ? (on) => { vNight?.(on); skyMat.emissiveIntensity = on ? 0.12 : 1.6; skyMat.emissive.setHex(on ? 0x2a3f66 : 0xcfe3ff); } : vNight || undefined;
   return {
     group: b.group, colliders: b.colliders, obstacles: b.obstacles, walls: b.walls, steps: b.steps, slots, update: upd, setNight, capture: makeCapture(S, mirrors), lights: b.lights || [],
-    photoSpots: [PS(EX0, 2.55, -1, 0, 'gym2', 1.1, 1.1), ...(AE ? [PS(-14.6, AZ0, 0, 1, 'aero4', 1.8, 1.1), PS(-11.2, AZ1, 0, -1, 'aero4', 1.4, 1.1)] : [])],
+    photoSpots: [PS(EX0, 2.55, -1, 0, 'gym2', 1.1, 1.1), ...(AE ? [PS(-14.6, AZ0, 0, 1, 'aero4', 1.8, 1.1), ...(V ? [] : [PS(-11.2, AZ1, 0, -1, 'aero4', 1.4, 1.1)])] : [])],
     rooms: [{ id: 'gym2', name: 'חדר הכושר', box: new THREE.Box3(V3(GX0, FL - 0.1, GZ0), V3(EX0, CEIL, GZ1)) }, ...(AE ? [{ id: 'aero4', name: 'חדר אירובי', box: new THREE.Box3(V3(AX0, FL - 0.1, AZ0), V3(AX1, CEIL, AZ1)) }] : [])],
     navPoints: nav,
     dispose() { b.dispose(); r.dispose(); mirrors.forEach((m) => m.dispose()); },
@@ -2135,7 +1568,15 @@ function trackCentre(t, P = { X: TRK_X, Z0: TRK_Z0, Z1: TRK_Z1 }) {            /
 }
 
 // ================================================================== stage 3: swimming pool (basin, deck, steps, ladder, loungers, parasol, animated water)
-function addPool(b, S) {
+// the villa stages' pool side: light stone deck, cedar and dark metal, off-white cushions, a cream parasol
+function villaPoolMats(b) {
+  b.mat('deckTile', { tex: 'stone_tile_wall', tile: [3.4, 3.4], color: 0xf6ecdd, normal: 0.7, cast: false });
+  b.mat('coping', { tex: 'granite_tile', tile: [1.6, 1.6], color: 0xc9c8c6, rough: 0.7, noRough: true, normal: 0.5 });
+  b.mat('woodDeck', { tex: 'japanese_cedar_planks', tile: [1.5, 1.5], color: [0.62, 0.78, 0.98], normal: 0.9 });
+  b.mat('cushion', { tex: 'fabric_pattern_07', noMap: true, tile: [0.5, 0.5], color: 0xe9e4d9, rough: 1, normal: 1.3 });
+  b.mat('parasolCloth', { color: 0xeae3d4, rough: 0.95, side: THREE.DoubleSide });
+}
+function addPool(b, S, V = false) {
   const Q = POOL, zc = (Q.z0 + Q.z1) / 2, W = 0.3, T = Q.top;
   b.mat('poolIn', { tex: 'brushed_concrete_03', tile: 1.2, color: 0x8fd6e6, rough: 0.55, env: 'ext' });
   b.mat('poolShallow', { tex: 'brushed_concrete_03', tile: 1.2, color: 0xa8e2ee, rough: 0.55, env: 'ext' });
@@ -2146,6 +1587,7 @@ function addPool(b, S) {
   b.mat('cushion', { tex: 'fabric_pattern_07', noMap: true, tile: [0.5, 0.5], color: 0x2f7fa8, rough: 1, normal: 1.5 });
   const stripe = b.trackTex(S.canvasTex(256, 64, (g, w, h) => { for (let i = 0; i < 16; i++) { g.fillStyle = i % 2 ? '#f4efe2' : '#d9573a'; g.fillRect(i * w / 16, 0, w / 16 + 1, h); } }));
   b.mat('parasolCloth', { map: stripe, rough: 0.9, side: THREE.DoubleSide });
+  if (V) villaPoolMats(b);
   // water: transparent surface with a tiling wave normal map that scrolls (sum of integer-frequency sines so it tiles)
   const waveNor = b.trackTex(S.canvasTex(256, 256, (g, w, h) => {
     const img = g.createImageData(w, h), waves = [[1, 0, 0.9, 0.3], [0, 2, 0.8, 1.7], [2, 1, 0.5, 4.1], [3, -2, 0.35, 2.3], [-4, 3, 0.25, 5.0], [5, 5, 0.18, 0.9]];
@@ -2218,16 +1660,11 @@ function addPool6(b, S) {
   }));
   tileTex.wrapS = tileTex.wrapT = THREE.RepeatWrapping; tileTex.anisotropy = 8;
   b.mat('poolTile', { map: tileTex, tile: 1.0, color: 0xffffff, rough: 0.35 });
-  b.mat('deckTile', { tex: 'marble_01', tile: [2.2, 2.2], color: 0xf3eee2, rough: 0.7, noRough: true, cast: false });
-  b.mat('coping', { tex: 'marble_01', tile: [1.5, 1.5], color: 0xfffaf0, rough: 0.6, noRough: true });
   b.mat('steel', { color: 0xd4d8db, metal: 0.95, rough: 0.28 });
-  b.mat('woodDeck', { tex: 'brown_planks_03', tile: [0.9, 0.9], color: 0xd9c4a2 });
-  b.mat('cushion', { tex: 'fabric_pattern_07', noMap: true, tile: [0.5, 0.5], color: 0x2f7fa8, rough: 1, normal: 1.5 });
   b.mat('laneRope', { color: 0xffffff, vcol: true, rough: 0.5, cast: false });
   b.mat('laneLine', { color: 0x1d3a5a, rough: 0.6, cast: false });
   const lampMat = b.mat('poolLamp', { color: 0xdff7ff, emissive: 0x9fe8ff, ei: 1.3, rough: 0.3, cast: false });
-  const stripe = b.trackTex(S.canvasTex(256, 64, (g, w, h) => { for (let i = 0; i < 16; i++) { g.fillStyle = i % 2 ? '#f4efe2' : '#d9573a'; g.fillRect(i * w / 16, 0, w / 16 + 1, h); } }));
-  b.mat('parasolCloth', { map: stripe, rough: 0.9, side: THREE.DoubleSide });
+  villaPoolMats(b);
   const waveNor = b.trackTex(S.canvasTex(256, 256, (g, w, h) => {
     const img = g.createImageData(w, h), waves = [[1, 0, 0.9, 0.3], [0, 2, 0.8, 1.7], [2, 1, 0.5, 4.1], [3, -2, 0.35, 2.3], [-4, 3, 0.25, 5.0], [5, 5, 0.18, 0.9]];
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
@@ -2303,25 +1740,39 @@ function addPool6(b, S) {
   b.cyl('steel', 18.72, T + 1.05, 3.35, 0.012, 0.012, 0.12, 8, { rz: Math.PI / 2 }); b.colCyl(18.75, T, 3.35, 0.06, 2.3, 'post');
   // pergola over a seating group on the south deck
   const PG = { x0: 10.3, x1: 18.5, z0: 7.95, z1: 9.85, h: 2.6 };
-  for (const x of [PG.x0, (PG.x0 + PG.x1) / 2, PG.x1]) for (const z of [PG.z0, PG.z1]) { b.box('woodDeck', x, T, z, 0.14, PG.h, 0.14); b.col(x, T, z, 0.14, PG.h, 0.14, 'post'); }
-  for (const z of [PG.z0, PG.z1]) b.box('woodDeck', (PG.x0 + PG.x1) / 2, T + PG.h, z, PG.x1 - PG.x0 + 0.5, 0.2, 0.12);
-  for (let x = PG.x0 - 0.2; x <= PG.x1 + 0.25; x += 0.42) b.box('woodDeck', x, T + PG.h + 0.2, (PG.z0 + PG.z1) / 2, 0.07, 0.1, PG.z1 - PG.z0 + 0.5);
+  const pcx = (PG.x0 + PG.x1) / 2, pcz = (PG.z0 + PG.z1) / 2;
+  for (const x of [PG.x0, pcx, PG.x1]) for (const z of [PG.z0, PG.z1]) { b.box('alu', x, T, z, 0.13, PG.h, 0.13); b.col(x, T, z, 0.14, PG.h, 0.14, 'post'); }
+  for (const z of [PG.z0, PG.z1]) b.box('alu', pcx, T + PG.h, z, PG.x1 - PG.x0 + 0.13, 0.2, 0.13); for (const x of [PG.x0, pcx, PG.x1]) b.box('alu', x, T + PG.h, pcz, 0.13, 0.2, PG.z1 - PG.z0);
+  for (let x = PG.x0 + 0.2; x < PG.x1 - 0.1; x += 0.2) b.box('woodDeck', x, T + PG.h + 0.05, pcz, 0.05, 0.12, PG.z1 - PG.z0 - 0.13);
+  for (const z of [PG.z0, PG.z1]) b.box('led', pcx, T + PG.h - 0.008, z, PG.x1 - PG.x0 - 0.3, 0.01, 0.04);
   for (const x of [12.6, 16.2]) { b.box('woodDeck', x, T, 9.45, 1.7, 0.4, 0.7, { r: 0.02 }); b.box('cushion', x, T + 0.4, 9.45, 1.6, 0.1, 0.62, { r: 0.04 }); b.col(x, T, 9.45, 1.7, 0.5, 0.7, 'bench'); }
   b.box('woodDeck', 14.4, T, 9.45, 0.9, 0.38, 0.7, { r: 0.03 }); b.col(14.4, T, 9.45, 0.9, 0.38, 0.7, 'sidetable');
-  const t = { x: 0, y: 0 };
+  // the water wall: a stone blade on the east deck, a steel spout and a sheet of water falling into the pool (scrolling streaks, no collider on the sheet)
+  const WZ = 0.4, WL = 3.6, WX = 17.88, WHt = 1.75;
+  b.box('stone', WX, T, WZ, 0.3, WHt, WL); b.box('alu', WX, T + WHt, WZ, 0.36, 0.05, WL + 0.06); b.col(WX, T, WZ, 0.3, WHt, WL, 'wall');
+  b.box('alu', WX - 0.4, T + 1.36, WZ, 0.56, 0.05, WL - 0.7); b.box('led', WX - 0.3, T + 1.352, WZ, 0.03, 0.008, WL - 0.9);
+  const fallTex = b.trackTex(S.canvasTex(256, 256, (g, w, h) => { const r = rng32(17); g.fillStyle = '#4a4a4a'; g.fillRect(0, 0, w, h); for (let i = 0; i < 420; i++) { const x = r() * w, y = r() * h, l = 40 + r() * 150, k = 90 + r() * 165; g.strokeStyle = `rgba(${k},${k},${k},${0.12 + r() * 0.3})`; g.lineWidth = 0.6 + r() * 2.2; for (const oy of [0, -h]) { g.beginPath(); g.moveTo(x, y + oy); g.lineTo(x + (r() - 0.5) * 3, y + oy + l); g.stroke(); } } }, false));
+  fallTex.wrapS = fallTex.wrapT = THREE.RepeatWrapping; fallTex.repeat.set(2, 1);
+  const fallMat = new THREE.MeshStandardMaterial({ color: 0xe8f6fb, roughness: 0.15, transparent: true, opacity: 0.85, alphaMap: fallTex, side: THREE.DoubleSide, depthWrite: false, emissive: 0xbfe9f5, emissiveIntensity: 0.12 }); b.owned.push(fallMat);
+  const fallH = T + 1.37 - Q.surf, fg = new THREE.PlaneGeometry(WL - 0.75, fallH, 1, 8), fp = fg.attributes.position; for (let i = 0; i < fp.count; i++) { const v = 0.5 - fp.getY(i) / fallH; fp.setZ(i, 0.16 * Math.sqrt(v)); } fg.computeVertexNormals();
+  const fall = new THREE.Mesh(fg, fallMat); fall.rotation.y = -Math.PI / 2; fall.position.set(WX - 0.68, Q.surf + fallH / 2, WZ); fall.name = 'yard6:fall'; b.group.add(fall);
+  const foamTex = b.trackTex(S.canvasTex(256, 64, (g, w, h) => { const r = rng32(23); g.clearRect(0, 0, w, h); for (let i = 0; i < 500; i++) { const y = h / 2 + (r() + r() - 1) * h * 0.42; g.fillStyle = `rgba(255,255,255,${0.1 + r() * 0.35})`; g.beginPath(); g.arc(8 + r() * (w - 16), y, 1 + r() * 3, 0, 7); g.fill(); } }));
+  const foamMat = new THREE.MeshBasicMaterial({ map: foamTex, transparent: true, opacity: 0.6, depthWrite: false, color: 0xdfeef2 }); b.owned.push(foamMat);
+  const foam = new THREE.Mesh(new THREE.PlaneGeometry(WL - 0.5, 0.5).rotateX(-Math.PI / 2).rotateY(Math.PI / 2), foamMat); foam.position.set(WX - 0.86, Q.surf + 0.012, WZ); b.group.add(foam);
+  const t = { x: 0, y: 0 }; let ft = 0, nightOn = false; wm.emissive.set(0x1a8fb0); wm.emissiveIntensity = 0; b.mats.poolTile.emissive.set(0x2a9dbb); b.mats.poolTile.emissiveIntensity = 0;
   return {
     // ropes: the lane ropes along z (player.js keeps a swimmer off them, swimrace.js puts the rival in the middle of a lane)
     water: [{ box: new THREE.Box3(V3(Q.x0, Q.shallow, Q.z0), V3(Q.x1, Q.surf, Q.sl0 + 0.3)), surface: Q.surf, floor: Q.shallow, ropes },
             { box: new THREE.Box3(V3(Q.x0, Q.deep, Q.sl0 + 0.3), V3(Q.x1, Q.surf, Q.z1)), surface: Q.surf, floor: Q.deep, ropes }],
-    update(dt) { t.x += dt * 0.011; t.y += dt * 0.017; waveNor.offset.set(t.x, t.y); },
-    setNight(on) { lampMat.emissiveIntensity = on ? 3.2 : 1.3; },
+    update(dt) { t.x += dt * 0.011; t.y += dt * 0.017; waveNor.offset.set(t.x, t.y); ft += dt; fallTex.offset.y = (ft * 1.15) % 1; foam.scale.x = 1 + Math.sin(ft * 7) * 0.08; foamMat.opacity = nightOn ? 0.18 : 0.55 + Math.sin(ft * 11) * 0.06; },
+    setNight(on) { nightOn = on; lampMat.emissiveIntensity = on ? 4.5 : 1.3; wm.emissiveIntensity = on ? 0.42 : 0; b.mats.poolTile.emissiveIntensity = on ? 0.3 : 0; fallMat.emissiveIntensity = on ? 0.55 : 0.12; },
   };
 }
 
 function modYard2(S, o2 = {}) {
-  const P3 = !!o2.pool, PRO = !!o2.pro, BIG = !!o2.big;                     // stage 5 (pro): a real 2-lane rubber running track, the pull-up moved to the roof terrace
+  const P3 = !!o2.pool, PRO = !!o2.pro, BIG = !!o2.big, V = !!o2.villa || PRO;                     // stage 5 (pro): a real 2-lane rubber running track, the pull-up moved to the roof terrace
   const TP = PRO ? TRK5 : { X: TRK_X, Z0: TRK_Z0, Z1: TRK_Z1 }, tc = (t) => trackCentre(t, TP);
-  const b = new Builder(S, BIG ? 'yard6' : PRO ? 'yard5' : P3 ? 'yard3' : 'yard2'), rnd = rng32(81), PD = BIG ? POOL6_DECK : POOL_DECK;
+  const b = new Builder(S, BIG ? 'yard6' : PRO ? 'yard5' : V ? 'yard4' : P3 ? 'yard3' : 'yard2'), rnd = rng32(81), PD = BIG ? POOL6_DECK : POOL_DECK;
   b.mat('wood', { tex: 'brown_planks_03', tile: [1.0, 1.0], color: 0xbfae98, env: 'ext' });
   b.mat('soil', { color: 0x3a2a1f, rough: 1 });
   b.mat('stem', { color: 0x3f7a2c, rough: 0.8 });
@@ -2333,6 +1784,7 @@ function modYard2(S, o2 = {}) {
   b.mat('stone', { tex: 'concrete_pavers_02', tile: [1.5, 1.5], color: 0xd6cfc4, cast: false });
   if (PRO) b.mat('trackRed', { tex: 'rubberized_track', tile: [2.0, 2.0], color: 0xffffff, normal: 1.3, cast: false, rough: 0.85 }); else b.mat('track', { tex: 'dirt_floor', tile: [1.6, 1.6], color: 0xd6aa84, rough: 1, normal: 1.4, cast: false });
   b.mat('lineWhite', { color: 0xf4f4f0, rough: 0.8, cast: false });
+  if (V) { villaMats(b); b.mat('wood', { tex: 'japanese_cedar_planks', tile: [1.5, 1.5], color: [0.62, 0.78, 0.98], normal: 0.9 }); }
   if (PRO) b.mat('boardDark', { color: 0x14171b, rough: 0.5, metal: 0.2 });
   const startTex = b.trackTex(S.canvasTex(512, 128, (g, w, h) => {
     g.fillStyle = '#e8402a'; g.fillRect(0, 0, w, h); g.fillStyle = '#fff'; g.fillRect(0, 0, w, 10); g.fillRect(0, h - 10, w, 10);
@@ -2391,14 +1843,18 @@ function modYard2(S, o2 = {}) {
     for (let i = 0; i < 5; i++) b.add('leaves', new THREE.IcosahedronGeometry(1, 1), { m: new THREE.Matrix4().makeTranslation(cx + (rnd() - 0.5) * (w - 0.4), 0.5, cz + (rnd() - 0.5) * (d - 0.3)).multiply(new THREE.Matrix4().makeScale(0.18, 0.12, 0.18)), uv: 'keep', uvScale: [2, 2] });
     b.col(cx, 0, cz, w, 0.38, d, 'flowerbed');
   };
-  bed(-4.0, -7.2, 3.6, 0.8, [0xe83a5f, 0xf6c445, 0xffffff, 0xb06be8, 0xf08a3a]); bed(5.2, -7.2, 3.0, 0.8, [0xf6c445, 0xe83a5f, 0x6ba6f0, 0xffffff]);
+  if (V) {          // long dark planters with shrubs and a light line, a cedar bench
+    b.mat('planter', { tex: 'brushed_concrete_03', tile: 1.4, color: 0x5a5c5f }); const pl = { shrub_03: [], fern_02: [] };
+    for (const [cx, w] of [[-4.0, 3.6], [5.2, 3.0]]) { b.box('planter', cx, 0, -7.2, w, 0.42, 0.7, { r: 0.012 }); b.box('soil', cx, 0.4, -7.2, w - 0.08, 0.03, 0.62); b.box('led', cx, 0.02, -7.555, w - 0.1, 0.012, 0.008); b.col(cx, 0, -7.2, w, 0.8, 0.8, 'flowerbed'); const n = Math.round(w / 0.42); for (let i = 0; i < n; i++) pl[i % 3 ? 'shrub_03' : 'fern_02'].push({ x: cx + ((i + 0.5) / n - 0.5) * w, y: 0.4, z: -7.2, ry: rnd() * 6.28, s: 0.5 + rnd() * 0.2 }); }
+    for (const [id, l] of Object.entries(pl)) b.instances(id, 0, l, { cast: true });
+  } else { bed(-4.0, -7.2, 3.6, 0.8, [0xe83a5f, 0xf6c445, 0xffffff, 0xb06be8, 0xf08a3a]); bed(5.2, -7.2, 3.0, 0.8, [0xf6c445, 0xe83a5f, 0x6ba6f0, 0xffffff]); }
   b.push(-9.5, 0, -13.0, 0);
   for (const sz of [-0.15, 0, 0.15]) b.box('wood', 0, 0.45, sz, 1.6, 0.035, 0.12, { r: 0.006 });
   for (const sy of [0.65, 0.78]) b.box('wood', 0, sy, -0.2, 1.6, 0.1, 0.03, { r: 0.006 });
   for (const sx of [-0.7, 0.7]) { b.box('wood', sx, 0, -0.15, 0.07, 0.9, 0.06); b.box('wood', sx, 0, 0.15, 0.07, 0.45, 0.06); b.box('wood', sx, 0.3, 0, 0.07, 0.04, 0.4); }
   b.col(0, 0, 0, 1.7, 0.9, 0.55, 'bench');
   b.pop();
-  const pool = P3 ? (BIG ? addPool6(b, S) : addPool(b, S)) : null;
+  const pool = P3 ? (BIG ? addPool6(b, S) : addPool(b, S, V)) : null;
   b.finish();
 
   const track = []; const NT = PRO ? 12 : 8; for (let i = 0; i < NT; i++) { const [x, z] = tc(i / NT); track.push(V3(x, 0, z)); }
@@ -2418,7 +1874,7 @@ function modYard2(S, o2 = {}) {
       [10.9, T0, 2.1], [14.5, T0, 2.1], [18.7, T0, 2.1], [18.7, T0, -1.0], [18.7, T0, -4.2], [14.0, T0, -4.2], [11.0, T0, -4.2], [10.9, T0, -1.0], [9.5, 0, -1.0]]) nav.push(order(q += 0.01, x, y, z));
   }
   return {
-    group: b.group, colliders: b.colliders, obstacles: b.obstacles, walls: b.walls, steps: b.steps, slots, track, water: pool?.water, update: pool?.update,
+    group: b.group, colliders: b.colliders, obstacles: b.obstacles, walls: b.walls, steps: b.steps, slots, track, water: pool?.water, update: pool?.update, setNight: V ? (on) => { b.mats.led.emissiveIntensity = on ? 3.4 : 0.7; pool?.setNight?.(on); } : undefined,
     rooms: [...(P3 ? [{ id: 'pool', name: 'הבריכה', floorY: 0.1, box: new THREE.Box3(V3(PD.x0, -1.6, PD.z0), V3(PD.x1, 8, PD.z1)) }] : []),
       { id: 'yard1', name: 'החצר האחורית', box: new THREE.Box3(V3(-LOT, -1, -LOT), V3(LOT, 8, EZ0)) },
       { id: 'yardE', name: 'החצר', box: new THREE.Box3(V3(EX1, -1, EZ0), V3(LOT, 8, EZ1)) },
@@ -2430,10 +1886,6 @@ function modYard2(S, o2 = {}) {
 
 
 // ================================================================== stage 3: second floor, stairs, balcony
-const FU = 3.45, CU = 6.05, WTOP_U = 6.25, EAVE_U = 6.05;
-const F3 = CU + 0.15, C3 = F3 + 2.75, W3 = C3 + 0.25, ZS3 = -0.5;       // stage 5: third floor (game room + trophy room) and the roof terrace; ZS3 = south wall of the two rooms
-const ST3_BIAS = 0.035;
-const ST3_T = 0.30, ST3_R = (F3 - FU) / 16, ST3_Z0 = 4.0, ST3_Z1 = ST3_Z0 - 16 * ST3_T;      // stairs second -> third floor: 16 risers of 17.2 cm, treads 30 cm = slope 29.8 degrees, from the front wall (z 4.0) to the trophy-room floor (z -0.8); the ramp runs on the nosing line
 
 // a generic football poster: a floodlit stadium at night, an empty pitch and a ball in the grass (no crest, logo, team or player)
 function stadiumPosterTex(S) {
@@ -2473,27 +1925,8 @@ function stadiumPosterTex(S) {
   });
 }
 // folded drape: a plane with sine pleats (real folds), hanging from a rod; axis x, panel from xa to xb at depth z, top y1 down to y0
-function drape(b, key, xa, xb, y0, y1, z, seed, side = 1) {
-  const w = xb - xa, h = y1 - y0, nx = Math.max(10, Math.round(w / 0.025)), ny = 8, g = new THREE.PlaneGeometry(w, h, nx, ny), p = g.attributes.position, uv = g.attributes.uv, rnd = rng32(seed);
-  const ph = rnd() * 6.28, per = 0.15 + rnd() * 0.03;
-  for (let i = 0; i < p.count; i++) {
-    const u = (p.getX(i) + w / 2) / w, v = (p.getY(i) + h / 2) / h, gather = 0.75 + 0.25 * v;        // pleats are deeper at the bottom
-    p.setZ(i, side * (0.045 * gather * Math.sin(u * w / per * Math.PI * 2 + ph) + 0.012 * Math.sin(v * 5 + u * 9 + ph)));
-    uv.setXY(i, u * w / 0.5, v * h / 0.5);
-  }
-  g.computeVertexNormals();
-  b.add(key, g, { m: new THREE.Matrix4().makeTranslation((xa + xb) / 2, (y0 + y1) / 2, z), uv: 'keep' });
-}
-
-const ST_R = 3.0 / 17, ST_T = 0.30;                                      // 17 risers of 17.6 cm, 30 cm treads (slope 30.5 degrees)
-const W1X = 3.45;                                                        // upstairs partition between Ido's room and the hall
-const noCast = (b, ...keys) => keys.forEach((k) => { if (b.mats[k]) b.mats[k].userData.cast = false; });          // interior-only materials: no sun shadow (saves draw calls in the shadow pass)
-function rod(b, key, x0, y0, z0, x1, y1, z1, r) {
-  const d = new THREE.Vector3(x1 - x0, y1 - y0, z1 - z0), len = d.length();
-  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize());
-  b.add(key, new THREE.CylinderGeometry(r, r, len, 8), { m: new THREE.Matrix4().compose(new THREE.Vector3((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), q, new THREE.Vector3(1, 1, 1)) });
-}
 function modUpstairs(S, o2 = {}) {
+  const T4_UP = !!o2.third;
   const T3 = !!o2.third;
   const b = new Builder(S, T3 ? 'upstairs5' : 'upstairs3'), r = new Builder(S, 'roof'), rnd = rng32(131);
   stdMats(b);
@@ -2506,7 +1939,7 @@ function modUpstairs(S, o2 = {}) {
     r.mat('roofFlat', { tex: 'brushed_concrete_03', tile: 2.2, color: 0x6b6a68 }); r.mat('plinth', { tex: 'brushed_concrete_03', tile: 1.6, color: 0xc7c0b5 });
   }
   b.mat('books', { color: 0xffffff, vcol: true, rough: 0.7, env: 'int' });
-  b.mat('plasterExt', { tex: 'painted_plaster_wall', tile: 2.4, color: 0xf0e2c6 });
+  b.mat('plasterExt', COTTAGE_WALL(3));
   b.mat('ceiling', { tex: 'white_plaster_02', noMap: true, tile: [3, 3], color: 0xf4f1ea, env: 'int', normal: 0.4, noRough: true, rough: 0.95 });
   b.mat('lampShade', { color: 0xf1e2c4, emissive: 0xffd49a, ei: 1.1, rough: 0.9, side: THREE.DoubleSide });
   b.mat('plinth', { tex: 'brushed_concrete_03', tile: 1.6, color: 0xc7c0b5 });
@@ -2548,10 +1981,11 @@ function modUpstairs(S, o2 = {}) {
       skins: [{ off: -0.03, th: 0.06, mat: 'wallU1', y0: FU, skirt: true }, { off: 0.03, th: 0.06, mat: 'wallU2', y0: FU, skirt: true }] },
   ];
   for (const run of runs) { wallRun(b, run); for (const op of run.openings) openingTrim(b, run, op); }
+  shutters(b, runs, 3);
 
   // floor slab (core + finish) with the stairwell holes; ceiling over the ground-floor north strip
   const slab = (x0, x1, z0, z1, key) => { const w = x1 - x0, d = z1 - z0, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2; b.box('ceiling', cx, CEIL, cz, w, FU - 0.02 - CEIL, d); b.box(key, cx, FU - 0.02, cz, w, 0.02, d); b.colliders.push(S.phys.addBox([cx, (CEIL + FU) / 2, cz], [w / 2, (FU - CEIL) / 2, d / 2], 0, 'floor')); };
-  slab(-0.5, W1X, -3.9, 4.2, 'fUpWood'); slab(W1X, 6.25, -3.9, -2.0, 'fUpTile'); slab(W1X, 4.15, -2.0, -1.05, 'fUpTile'); slab(W1X, 6.25, -1.05, 4.2, 'fUpTile'); slab(6.25, 7.4, -3.9, -2.0, 'fUpTile'); slab(6.25, 7.4, 1.45, 4.2, 'fUpTile');
+  slab(-0.5, W1X, -3.9, 4.2, 'fUpWood'); slab(W1X, 6.25, -3.9, -2.0, 'fUpTile'); slab(W1X, 4.15, -2.0, -1.05, 'fUpTile'); slab(W1X, 6.25, -1.05, 4.2, 'fUpTile'); slab(6.25, 7.32, -3.9, -2.0, 'fUpTile'); slab(6.25, 7.32, 1.45, 4.2, 'fUpTile');
   b.box('ceiling', 3.35, CEIL, -4.95, 7.7, 0.1, 2.2); b.colliders.push(S.phys.addBox([3.35, CEIL + 0.05, -4.95], [3.85, 0.05, 1.1], 0, 'ceiling'));
   const ceilSlab = (x0, x1, z0, z1) => { const w = x1 - x0, d = z1 - z0, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2; b.box('ceiling', cx, CU, cz, w, 0.1, d); b.colliders.push(S.phys.addBox([cx, CU + 0.05, cz], [w / 2, 0.05, d / 2], 0, 'ceiling')); };
   if (T3) { ceilSlab(-0.45, 3.5, -3.8, 4.0); ceilSlab(4.6, 7.15, -3.8, 4.0); ceilSlab(3.5, 4.6, -3.8, ST3_Z1 - 0.1); ceilSlab(3.5, 4.6, 3.3, 4.0); }       // a 1.1 x 4.2 m hole over the new stairs (x 3.5-4.6, z -0.9 to 3.3)
@@ -2775,6 +2209,13 @@ function modUpstairs(S, o2 = {}) {
     r.add('plasterExt', new THREE.ExtrudeGeometry(sh, { depth: 0.2, bevelEnabled: false }), { m: new THREE.Matrix4().makeTranslation(x0, 0, 0).multiply(new THREE.Matrix4().makeRotationY(Math.PI / 2)) });
   }
   }
+  if (!T4_UP) {          // stage 3: a bookcase in Ido's room, a console with a lamp and a green plant in the hall
+    shelfUnit(b, W1X - 0.25, FU, 2.75, -Math.PI / 2, 1.5, 1.9, 0.32, 6, rng32(77)); b.col(W1X - 0.25, FU, 2.75, 0.36, 1.9, 1.5, 'shelf');
+    const hx = W1X + 0.22; b.box('oak', hx, FU + 0.76, 1.9, 0.3, 0.04, 1.3, { r: 0.01 }); b.box('oakDark', hx, FU + 0.2, 1.9, 0.26, 0.03, 1.16); for (const z of [1.32, 2.48]) for (const x of [hx - 0.11, hx + 0.11]) b.box('oakDark', x, FU, z, 0.035, 0.76, 0.035); b.col(hx, FU, 1.9, 0.32, 0.8, 1.3, 'console');
+    b.cyl('metal', hx, FU + 0.8, 2.25, 0.07, 0.07, 0.02, 14); b.cyl('metal', hx, FU + 0.8, 2.25, 0.012, 0.012, 0.24, 8); b.cyl('lampShade', hx, FU + 1.02, 2.25, 0.08, 0.12, 0.17, 18);
+    for (const [z, h] of [[1.5, 0.04], [1.5, 0.08]]) b.box(h > 0.05 ? 'oak' : 'oakDark', hx, FU + 0.76 + h, z, 0.18, 0.035, 0.26, { ry: h * 3 });
+    plantModel(b, 6.75, FU, 2.0, 0.95, 1, 0.7);
+  }
   b.finish(); r.finish(); r.group.name = 'roof'; b.group.add(r.group);
 
   const spot = (x, z, nx, nz, id, w, h) => PS(x, z, nx, nz, id, w, h, FU + 1.5), spot3 = (x, z, nx, nz, id, w, h) => PS(x, z, nx, nz, id, w, h, F3 + 1.5);
@@ -2810,12 +2251,13 @@ function modUpstairs(S, o2 = {}) {
 // ================================================================== API
 const STAGES = { 1: ['lot', 'house1_shell', 'living1', 'bedroom1', 'kitchen1', 'yard1'], 2: ['lot2', 'house2_shell', 'living2', 'gym2', 'bedroom1', 'kitchen1', 'yard2'],
   3: ['lot3', 'house3_shell', 'living3', 'gym2', 'storage1', 'kitchen3', 'upstairs3', 'yard3'],
-  4: ['lot4', 'house3_shell', 'living4', 'gym4', 'storage1', 'kitchen4', 'upstairs3', 'yard3'],
-  5: ['lot5', 'house3_shell', 'living4', 'gym4', 'storage1', 'kitchen4', 'upstairs5', 'yard5'],
-  6: ['lot6', 'house3_shell', 'living6', 'gym6', 'storage1', 'kitchen4', 'upstairs5', 'yard6'] };
-const MODULES = { lot: modLot, house1_shell: modShell, living1: modLiving, kitchen1: modKitchen, bedroom1: modBedroom, yard1: modYard,
+  4: ['lot4', 'villa4_shell', 'living4', 'gym4', 'guest4', 'kitchen4', 'villa4_up', 'up4', 'patio4', 'yard4'],
+  5: ['lot5', 'villa5_shell', 'living5', 'gym5', 'guest5', 'kitchen5', 'villa5_up', 'up5', 'top5', 'patio5', 'yard5'],
+  6: ['lot6', 'villa6_shell', 'living6', 'gym6', 'guest6', 'kitchen6', 'villa6_up', 'up6', 'top6', 'patio6', 'yard6'] };
+const MODULES = { ...Object.fromEntries([4, 5, 6].flatMap((n) => [[`villa${n}_shell`, (S) => villaShell(S, n)], [`villa${n}_up`, (S) => villaUp(S, n)], [`patio${n}`, (S) => villaPatio(S, n)], [`living${n}`, (S) => living(S, n)], [`kitchen${n}`, (S) => kitchen(S, n)], [`guest${n}`, (S) => guestRoom(S, n)], [`up${n}`, (S) => upperRooms(S, n)], [`top${n}`, (S) => topFloor(S, n)]])),
+  gym5: (S) => modGym(S, { aero: true, villa: 5 }), lot: modLot, house1_shell: modShell, living1: modLiving, kitchen1: modKitchen, bedroom1: modBedroom, yard1: modYard,
   lot2: (S) => modLot(S, { gym: true }), house2_shell: (S) => modShell(S, { gym: true }), living2: (S) => modLiving(S, { gym: true }), gym2: modGym, yard2: modYard2,
-  lot3: (S) => modLot(S, { gym: true, pool: true }), lot4: (S) => modLot(S, { gym: true, pool: true, annex: true }), lot5: (S) => modLot(S, { gym: true, pool: true, annex: true, trk5: true }), yard5: (S) => modYard2(S, { pool: true, pro: true }), lot6: (S) => modLot(S, { gym: true, pool: true, annex: true, trk5: true, est: true }), yard6: (S) => modYard2(S, { pool: true, pro: true, big: true }), gym6: (S) => modGym(S, { aero: true, pro: true }), living6: (S) => modLiving(S, { gym: true, lux: true, lux4: true, est: true }), gym4: (S) => modGym(S, { aero: true }), living4: (S) => modLiving(S, { gym: true, lux: true, lux4: true }), kitchen4: (S) => modKitchen(S, { lux: true, lux4: true }), house3_shell: (S) => modShell(S, { tall: true }), living3: (S) => modLiving(S, { gym: true, lux: true }), kitchen3: (S) => modKitchen(S, { lux: true }),
+  lot3: (S) => modLot(S, { gym: true, pool: true }), lot4: (S) => modLot(S, { gym: true, pool: true, annex: true }), lot5: (S) => modLot(S, { gym: true, pool: true, annex: true, trk5: true }), yard4: (S) => modYard2(S, { pool: true, villa: true }), yard5: (S) => modYard2(S, { pool: true, pro: true }), lot6: (S) => modLot(S, { gym: true, pool: true, annex: true, trk5: true, est: true }), yard6: (S) => modYard2(S, { pool: true, pro: true, big: true }), gym6: (S) => modGym(S, { aero: true, pro: true, villa: 6 }), gym4: (S) => modGym(S, { aero: true, villa: 4 }), house3_shell: (S) => modShell(S, { tall: true }), living3: (S) => modLiving(S, { gym: true, lux: true }), kitchen3: (S) => modKitchen(S, { lux: true }),
   storage1: modStorage, upstairs3: modUpstairs, upstairs5: (S) => modUpstairs(S, { third: true }), yard3: (S) => modYard2(S, { pool: true }) };
 
 export async function createHouse({ scene, phys, renderer, quality, contactShadows }) {
@@ -2838,9 +2280,9 @@ export async function createHouse({ scene, phys, renderer, quality, contactShado
   // (the same lights whether the stage was reached directly or from an earlier stage)
   const LIGHT_PRIO = { 1: ['living1', 'living1', 'bedroom1', 'kitchen1', 'kitchen1'], 2: ['gym2', 'living2', 'gym2', 'gym2', 'kitchen1', 'bedroom1', 'living2', 'kitchen1'],
     3: ['gym2', 'living3', 'upstairs3', 'gym2', 'upstairs3', 'kitchen3', 'storage1', 'gym2', 'living3', 'kitchen3'],
-    4: ['gym4', 'gym4', 'living4', 'upstairs3', 'gym4', 'upstairs3', 'kitchen4', 'gym4', 'storage1', 'living4', 'kitchen4', 'gym4'],
-    5: ['gym4', 'upstairs5', 'upstairs5', 'living4', 'upstairs5', 'gym4', 'kitchen4', 'gym4', 'upstairs5', 'storage1', 'living4', 'kitchen4'],
-    6: ['gym6', 'upstairs5', 'upstairs5', 'living6', 'upstairs5', 'gym6', 'kitchen4', 'gym6', 'upstairs5', 'storage1', 'living6', 'kitchen4'] };
+    4: ['gym4', 'living4', 'up4', 'gym4', 'living4', 'up4', 'kitchen4', 'gym4', 'guest4', 'kitchen4', 'gym4'],
+    5: ['gym5', 'living5', 'up5', 'top5', 'top5', 'gym5', 'kitchen5', 'living5', 'gym5', 'up5', 'guest5', 'kitchen5'],
+    6: ['gym6', 'living6', 'up6', 'top6', 'top6', 'gym6', 'kitchen6', 'living6', 'gym6', 'up6', 'guest6', 'kitchen6'] };
   const applyLights = (n) => {
     const pool = {}; for (const [id, m] of built) { pool[id] = (m.lights || []).slice(); for (const l of pool[id]) l.visible = false; }
     let left = Math.max(0, (quality?.maxLights ?? 4) - 1);
@@ -2883,16 +2325,18 @@ export async function createHouse({ scene, phys, renderer, quality, contactShado
   };
   house.nightWarm = null;
   let needCapture = false;      // mirrors are captured on the next update: by then the game has put its machines in the gym
-  house.setStage = async (n) => {
+  house.setStage = async (n, keep = null) => {          // keep = array that gets the removed modules instead of freeing them now (the building film takes the old house apart); whoever passes it calls dispose()
     const want = STAGES[n]; if (!want) throw new Error('unknown stage ' + n);
+    if (n >= 4) await S.loadVilla();
     for (const [id, m] of [...built]) if (!want.includes(id)) {
-      root.remove(m.group); m.colliders.forEach((c) => phys.remove(c)); m.dispose(); built.delete(id);
+      root.remove(m.group); m.colliders.forEach((c) => phys.remove(c)); if (keep) keep.push([id, m]); else m.dispose(); built.delete(id);
     }
     for (const id of want) if (!built.has(id) && MODULES[id]) {
       const m = MODULES[id](S);
       root.add(m.group); built.set(id, m); if (night) m.setNight?.(true);
     }
     agg(); house.stage = n; applyLights(n); needCapture = true; house.setContactShadows(house.contactShadows);
+    if (n === 3) S.loadVilla().catch(() => {});      // the villa materials arrive while he plays stage 3
     house.nightWarm = n >= 6 ? warmNight() : null;
     return house;
   };
